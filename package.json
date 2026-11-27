@@ -8,6 +8,7 @@
   "license": "MIT",
   "scripts": {
     "start": "electron .",
+    "dev": "electron .",
     "dist:win": "electron-builder --win --x64 --publish never",
     "dist:win:nsis": "electron-builder --win nsis --x64 --publish never",
     "dist:win:portable": "electron-builder --win portable --x64 --publish never"
@@ -40,9 +41,10 @@
           "arch": ["x64"]
         }
       ],
-      "artifactName": "${productName}-${version}-win-${arch}-${target}.${ext}"
+      "artifactName": "${productName}-${version}-win-${arch}.${ext}"
     },
     "nsis": {
+      "artifactName": "${productName}-${version}-win-${arch}-nsis.${ext}",
       "oneClick": false,
       "allowToChangeInstallationDirectory": true,
       "createDesktopShortcut": true,

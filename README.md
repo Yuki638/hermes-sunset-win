@@ -23,12 +23,31 @@ A standalone Windows desktop UI for **Hermes Agent** styled around a cozy pixel-
   - **Built-in Preview Mode** so you can explore the interface immediately before connecting an API key.
 - **Streaming Chat & Markdown**: Real-time SSE token streaming, syntax-styled code blocks with one-click copy, conversation history, Markdown export, and reusable **Skills & Prompt Presets**.
 
-## Build Locally on Windows
+## One-Script Install (No Node.js or npm Required)
+
+Download or clone this repository, extract it, open a terminal in the folder (or double-click `install.bat`), and run **one command**:
+
+```powershell
+.\install.bat
+```
+
+That single script automatically:
+1. Installs **Node.js LTS & npm** if they aren't installed on your PC (via `winget`, or a local portable download into `.tools\node` with no admin rights required).
+2. Downloads all npm dependencies and verifies/repairs the Electron runtime.
+3. Builds the Windows installer and installs **Hermes Sunset** directly onto your system (with Start Menu & Desktop shortcuts) and launches it.
+
+Optional flags:
+- `.\install.bat --wizard` — show the interactive installer window instead of silent install
+- `.\install.bat --no-launch` — install onto Windows without auto-launching at the end
+- `.\install.bat --dev` — install dependencies and launch in development mode (`npm run dev`)
+- `.\install.bat --portable` — build a standalone portable `.exe` into `dist/`
+
+## Manual Build on Windows (With Node.js Already Installed)
 
 ```powershell
 git clone https://github.com/Yuki638/hermes-sunset-win.git
 cd hermes-sunset-win
 npm install
-npm start          # Run in development
+npm run dev        # Run in development (alias for npm start)
 npm run dist:win   # Build Setup .exe + Portable .exe into dist/
 ```

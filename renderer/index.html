@@ -1,0 +1,231 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Hermes Sunset</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&family=Silkscreen:wght@400;700&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="./style.css">
+</head>
+<body>
+  <!-- Full-bleed Pixel-Art Sunset Meadow Backdrop -->
+  <div class="backdrop-layer" id="backdrop-layer" aria-hidden="true"></div>
+  <div class="backdrop-scrim" id="backdrop-scrim" aria-hidden="true"></div>
+  <canvas class="firefly-canvas" id="firefly-canvas" aria-hidden="true"></canvas>
+
+  <!-- App Shell -->
+  <div class="app-shell">
+    <!-- Custom Windows Titlebar -->
+    <header class="titlebar">
+      <div class="titlebar-left">
+        <div class="brand-emblem" aria-hidden="true">✦</div>
+        <span class="brand-name">HERMES</span>
+        <span class="brand-tag">SUNSET</span>
+        <span class="status-pill" id="status-pill">
+          <span class="status-dot"></span>
+          <span id="status-text">Preview Mode</span>
+        </span>
+      </div>
+
+      <div class="titlebar-center" id="titlebar-model">hermes · twilight-v1</div>
+
+      <div class="titlebar-controls">
+        <button class="win-btn" id="btn-min" title="Minimize" aria-label="Minimize">
+          <svg viewBox="0 0 12 12"><rect x="1" y="5.5" width="10" height="1.2" fill="currentColor"/></svg>
+        </button>
+        <button class="win-btn" id="btn-max" title="Maximize" aria-label="Maximize">
+          <svg viewBox="0 0 12 12"><rect x="1.5" y="1.5" width="9" height="9" fill="none" stroke="currentColor" stroke-width="1.2"/></svg>
+        </button>
+        <button class="win-btn win-close" id="btn-close" title="Close" aria-label="Close">
+          <svg viewBox="0 0 12 12"><path d="M2 2l8 8M10 2l-8 8" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/></svg>
+        </button>
+      </div>
+    </header>
+
+    <!-- Workspace Body -->
+    <div class="workspace">
+      <!-- Left Twilight Glass Sidebar -->
+      <aside class="sidebar">
+        <button class="new-chat-btn" id="btn-new-chat">
+          <span class="btn-plus">＋</span>
+          <span>New Session</span>
+        </button>
+
+        <nav class="nav-tabs" role="tablist" aria-label="Workspace sections">
+          <button class="nav-tab active" data-view="chat" role="tab" aria-selected="true">
+            <span class="tab-icon">◈</span> Chat
+          </button>
+          <button class="nav-tab" data-view="skills" role="tab" aria-selected="false">
+            <span class="tab-icon">✦</span> Skills
+          </button>
+          <button class="nav-tab" data-view="settings" role="tab" aria-selected="false">
+            <span class="tab-icon">⚙</span> Settings
+          </button>
+        </nav>
+
+        <div class="sidebar-search">
+          <input type="text" id="session-search" placeholder="Search sessions..." aria-label="Search sessions">
+        </div>
+
+        <div class="session-list-label">Recent Sessions</div>
+        <div class="session-list" id="session-list"></div>
+
+        <div class="sidebar-footer">
+          <div class="footer-meta">
+            <span class="pixel-badge">WIN x64</span>
+            <span id="app-version">v1.0.0</span>
+          </div>
+          <button class="icon-pill" id="btn-export" title="Export current chat to Markdown">Export .md</button>
+        </div>
+      </aside>
+
+      <!-- Main Stage -->
+      <main class="stage">
+        <!-- VIEW 1: CHAT -->
+        <section class="view view-chat active" id="view-chat">
+          <div class="messages-scroll" id="messages-scroll">
+            <div class="welcome-card" id="welcome-card">
+              <div class="welcome-badge">HERMES AGENT · SUNSET EDITION</div>
+              <h1>Good evening, traveler.</h1>
+              <p>A calm twilight workspace for code, ideas, and local or cloud models on Windows. Pick a prompt below or start typing.</p>
+              <div class="starter-grid">
+                <button class="starter-card" data-prompt="Write a clean PowerShell script to organize my Downloads folder by file type.">
+                  <span class="starter-tag">Windows</span>
+                  <strong>Organize Downloads</strong>
+                  <span>Generate a safe PowerShell script</span>
+                </button>
+                <button class="starter-card" data-prompt="Help me design a cozy pixel-art RPG inventory UI with color tokens and layout tips.">
+                  <span class="starter-tag">Design</span>
+                  <strong>Pixel UI Direction</strong>
+                  <span>Palette, typography &amp; HUD layout</span>
+                </button>
+                <button class="starter-card" data-prompt="Explain async/await and event loops in JavaScript with a clear real-world example.">
+                  <span class="starter-tag">Code</span>
+                  <strong>Master Async JS</strong>
+                  <span>Clear breakdown with examples</span>
+                </button>
+                <button class="starter-card" data-prompt="Give me 5 creative weekend coding project ideas I can build and ship in 48 hours.">
+                  <span class="starter-tag">Ideas</span>
+                  <strong>Weekend Builds</strong>
+                  <span>5 shippable project concepts</span>
+                </button>
+              </div>
+            </div>
+            <div class="messages-list" id="messages-list"></div>
+          </div>
+
+          <!-- Composer -->
+          <div class="composer-wrap">
+            <div class="composer-box">
+              <textarea id="chat-input" rows="1" placeholder="Message Hermes... (Enter to send, Shift+Enter for new line)" aria-label="Message Hermes"></textarea>
+              <div class="composer-actions">
+                <span class="active-skill-pill" id="active-skill-pill" hidden></span>
+                <div class="composer-right">
+                  <button class="stop-btn" id="btn-stop" hidden>Stop</button>
+                  <button class="send-btn" id="btn-send" title="Send message" aria-label="Send message">
+                    <span>Send</span>
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M5 12h14M13 6l6 6-6 6"/></svg>
+                  </button>
+                </div>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <!-- VIEW 2: SKILLS & PERSONAS -->
+        <section class="view view-skills" id="view-skills">
+          <div class="view-header">
+            <span class="view-kicker">HERMES CAPABILITIES</span>
+            <h2>Skills &amp; Personas</h2>
+            <p>Activate a specialized mode to tailor Hermes's system instructions for your current session.</p>
+          </div>
+          <div class="skills-grid" id="skills-grid"></div>
+        </section>
+
+        <!-- VIEW 3: SETTINGS -->
+        <section class="view view-settings" id="view-settings">
+          <div class="view-header">
+            <span class="view-kicker">CONFIGURATION</span>
+            <h2>Connection &amp; Atmosphere</h2>
+            <p>Connect to a local Hermes Agent, Ollama, OpenRouter, or OpenAI — and tune the twilight backdrop.</p>
+          </div>
+
+          <div class="settings-grid">
+            <div class="settings-card">
+              <h3>Model Provider</h3>
+              <div class="field">
+                <label for="set-provider">Backend Preset</label>
+                <select id="set-provider">
+                  <option value="preview">Preview Mode (No API Key Needed)</option>
+                  <option value="hermes">Hermes Agent (Local / Remote)</option>
+                  <option value="openrouter">OpenRouter</option>
+                  <option value="openai">OpenAI</option>
+                  <option value="ollama">Ollama (Local Windows)</option>
+                </select>
+              </div>
+              <div class="field">
+                <label for="set-baseurl">API Base URL</label>
+                <input type="text" id="set-baseurl" placeholder="http://127.0.0.1:11434/v1">
+              </div>
+              <div class="field">
+                <label for="set-apikey">API Key / Token</label>
+                <input type="password" id="set-apikey" placeholder="sk-... (stored locally on this PC)">
+              </div>
+              <div class="field">
+                <label for="set-model">Model ID</label>
+                <input type="text" id="set-model" placeholder="e.g. anthropic/claude-sonnet-4 or llama3.2">
+              </div>
+              <div class="field">
+                <label for="set-temp">Temperature <span id="temp-readout">0.7</span></label>
+                <input type="range" id="set-temp" min="0" max="1.5" step="0.1" value="0.7">
+              </div>
+              <div class="field">
+                <label for="set-system">System Prompt</label>
+                <textarea id="set-system" rows="3"></textarea>
+              </div>
+              <div class="settings-actions">
+                <button class="btn-gold" id="btn-save-settings">Save Settings</button>
+                <button class="btn-ghost" id="btn-test-conn">Test Connection</button>
+              </div>
+            </div>
+
+            <div class="settings-card">
+              <h3>Twilight Atmosphere</h3>
+              <div class="field">
+                <label for="set-dim">Backdrop Dimness <span id="dim-readout">46%</span></label>
+                <input type="range" id="set-dim" min="15" max="85" step="1" value="46">
+              </div>
+              <div class="field">
+                <label for="set-blur">Glass Blur <span id="blur-readout">16px</span></label>
+                <input type="range" id="set-blur" min="4" max="28" step="1" value="16">
+              </div>
+              <label class="toggle-row">
+                <input type="checkbox" id="set-pixelated" checked>
+                <span>Crisp Pixel-Art Rendering</span>
+              </label>
+              <label class="toggle-row">
+                <input type="checkbox" id="set-fireflies" checked>
+                <span>Drifting Sunset Fireflies</span>
+              </label>
+              <div class="palette-preview">
+                <span class="swatch" style="background:#1c0c30" title="Twilight Indigo"></span>
+                <span class="swatch" style="background:#4f1b66" title="Dusk Plum"></span>
+                <span class="swatch" style="background:#b8336a" title="Magenta Cloud"></span>
+                <span class="swatch" style="background:#f26b3a" title="Sunset Ember"></span>
+                <span class="swatch" style="background:#ffcf4d" title="Golden Horizon"></span>
+              </div>
+              <p class="settings-hint">All settings and chats stay 100% private on your Windows machine.</p>
+            </div>
+          </div>
+        </section>
+      </main>
+    </div>
+  </div>
+
+  <div class="toast" id="toast" role="status" aria-live="polite"></div>
+
+  <script src="./app.js"></script>
+</body>
+</html>

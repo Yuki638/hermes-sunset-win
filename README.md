@@ -9,14 +9,14 @@ A chat app for Windows with a pretty sunset meadow. It talks to free AI models t
 ## Step 1: Get the app
 
 1. Click this link: **[Download Hermes Sunset](../../releases/latest)**
-2. Click **`Hermes.Sunset-1.3.3-win-x64-nsis.exe`**. It downloads.
+2. Click **`Hermes.Sunset-1.3.4-win-x64-nsis.exe`**. It downloads.
 3. Open your **Downloads** folder. **Double-click** that file.
 4. A blue box says "Windows protected your PC"? Click **`More info`** → **`Run anyway`**.
 5. Click **Next** until it is done. The app opens.
 
 Next time: just click **Hermes Sunset** on your Desktop.
 
-> Don't want to install? Download **`Hermes.Sunset-1.3.3-win-portable.exe`** instead and double-click it. It just runs.
+> Don't want to install? Download **`Hermes.Sunset-1.3.4-win-portable.exe`** instead and double-click it. It just runs.
 
 ---
 

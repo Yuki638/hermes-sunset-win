@@ -737,7 +737,7 @@ async function installSkill({ source = '' } = {}, workDir) {
     const record = {
       ...parsed,
       source: src,
-      enabled: true,
+      enabled: false, // On-demand by default; only loaded when requested unless user pins "Always On"
       installedAt: Date.now(),
     };
     const file = path.join(skillsDirPath(), `${parsed.slug}.json`);
@@ -746,6 +746,24 @@ async function installSkill({ source = '' } = {}, workDir) {
   } catch (err) {
     return { ok: false, error: String(err.message || err) };
   }
+}
+
+function loadInstalledSkill({ name = '' } = {}) {
+  const q = String(name || '').trim().toLowerCase();
+  if (!q) return { ok: false, error: 'Provide a skill name or slug' };
+  const all = listInstalledSkills();
+  const match = all.find(
+    (s) =>
+      s.slug.toLowerCase() === q ||
+      s.name.toLowerCase() === q ||
+      s.id.toLowerCase() === q ||
+      s.name.toLowerCase().includes(q) ||
+      s.slug.toLowerCase().includes(q)
+  );
+  if (!match) {
+    return { ok: false, error: `Skill "${name}" not found. Available: ${all.map((s) => s.name).join(', ') || 'none'}` };
+  }
+  return { ok: true, name: match.name, description: match.description, instructions: match.prompt };
 }
 
 function toggleInstalledSkill(id, enabled) {
@@ -1088,11 +1106,23 @@ const TOOL_DEFINITIONS = [
     type: 'function',
     function: {
       name: 'install_skill',
-      description: 'Install a SKILL.md from a local file path, folder, or https:// URL so it persists in Hermes Skills.',
+      description: 'Install a SKILL.md from a local file path, folder, or https:// URL so it is available on demand in Hermes Skills.',
       parameters: {
         type: 'object',
         properties: { source: { type: 'string', description: 'Local path to SKILL.md (or folder) or raw HTTP(S) URL.' } },
         required: ['source'],
+      },
+    },
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'load_skill',
+      description: 'Load the full SKILL.md instructions for an installed skill. ONLY call this when the user explicitly asks to use that skill or its specific workflow.',
+      parameters: {
+        type: 'object',
+        properties: { name: { type: 'string', description: 'Skill name or slug to load.' } },
+        required: ['name'],
       },
     },
   },
@@ -1155,6 +1185,8 @@ async function executeTool(name, args = {}, { workDir = os.homedir(), mainWindow
       return deleteMemory(args);
     case 'install_skill':
       return installSkill(args, workDir);
+    case 'load_skill':
+      return loadInstalledSkill(args);
     case 'web_fetch':
       return webFetch(args);
     default:

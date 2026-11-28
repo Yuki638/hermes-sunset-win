@@ -118,6 +118,7 @@ let settings = loadJSON(STORAGE_SETTINGS, DEFAULT_SETTINGS);
 let sessions = [];
 let activeSessionId = null;
 let availableModels = [...ROUTING_STRATEGIES];
+let modelContextMap = new Map();
 let readyModelsCount = 0;
 let modelFilterQuery = '';
 let pendingImages = []; // [{ name, dataUrl, path? }]
@@ -456,6 +457,7 @@ function selectModel(modelId, notify = true) {
   if (setModelInput) setModelInput.value = clean;
   applyAtmosphere();
   renderModelSelectors();
+  updateContextPill();
   if (notify) showToast(`Model switched to ${clean}`);
 }
 
@@ -483,9 +485,14 @@ async function fetchAvailableModels(showFeedback = false) {
       if (!res.ok) continue;
       const json = await res.json();
       const rawList = Array.isArray(json.data) ? json.data : Array.isArray(json.models) ? json.models : [];
-      const ids = rawList
-        .map((item) => (typeof item === 'string' ? item : item?.id || item?.name || ''))
-        .filter(Boolean);
+      const ids = [];
+      for (const item of rawList) {
+        const id = typeof item === 'string' ? item : item?.id || item?.name || '';
+        if (!id) continue;
+        ids.push(id);
+        const ctx = Number(item?.context_length || item?.context_window || item?.max_context_length || item?.top_provider?.context_length || 0);
+        if (ctx >= 4096) modelContextMap.set(id, ctx);
+      }
       if (ids.length > 0 || url === urls[urls.length - 1]) {
         readyModelsCount = ids.length;
         availableModels = settings.provider === 'freellmapi'
@@ -710,12 +717,19 @@ function createSession(title = 'New Twilight Session') {
   return s;
 }
 
+function formatCtxCap(tokens) {
+  if (tokens >= 1000000) return `${(tokens / 1000000).toFixed(tokens % 1000000 === 0 ? 0 : 1)}M`;
+  return `${Math.round(tokens / 1000)}k`;
+}
+
 function updateContextPill() {
   const pill = document.getElementById('ctx-pill');
   if (!pill) return;
+  const cap = modelContextMap.get(settings.model) || 200000;
+  const capLabel = formatCtxCap(cap);
   const s = getActiveSession();
   if (!s || s.messages.length === 0) {
-    pill.textContent = 'Ctx: 0 / 48k';
+    pill.textContent = `Ctx: 0 / ${capLabel}`;
     pill.classList.remove('warn');
     return;
   }
@@ -730,8 +744,8 @@ function updateContextPill() {
   }
   const estTokens = Math.round(chars / 3.8) + (settings.cuaEnabled ? 2200 : 0);
   const label = estTokens >= 1000 ? `${(estTokens / 1000).toFixed(1)}k` : String(estTokens);
-  pill.textContent = `Ctx: ${label} / 48k`;
-  pill.classList.toggle('warn', estTokens > 36000);
+  pill.textContent = `Ctx: ${label} / ${capLabel}`;
+  pill.classList.toggle('warn', estTokens > cap * 0.8);
 }
 
 function syncActiveSessionControls() {
@@ -1197,12 +1211,21 @@ async function handleSlashCommand(text) {
 function buildEffectiveSystemPrompt() {
   const parts = [settings.systemPrompt || SKILLS[0].prompt];
 
-  const activeCustomSkills = installedSkills.filter((s) => s.enabled && s.prompt);
-  if (activeCustomSkills.length > 0) {
-    parts.push('', '## Installed Active Skills');
-    for (const sk of activeCustomSkills) {
+  const pinnedSkills = installedSkills.filter((s) => s.enabled && s.prompt);
+  if (pinnedSkills.length > 0) {
+    parts.push('', '## Always-On Pinned Skills');
+    for (const sk of pinnedSkills) {
       parts.push(`### Skill: ${sk.name}`, sk.prompt.slice(0, 6000));
     }
+  }
+
+  const onDemandSkills = installedSkills.filter((s) => !s.enabled);
+  if (onDemandSkills.length > 0) {
+    parts.push(
+      '',
+      '## Installed On-Demand Skills (DO NOT use unless the user explicitly asks for them)',
+      ...onDemandSkills.map((sk) => `- **${sk.name}**: ${sk.description || 'Custom skill'} (call load_skill("${sk.name}") ONLY if explicitly requested)`)
+    );
   }
 
   if (savedMemories.length > 0) {
@@ -1972,9 +1995,9 @@ function renderCustomSkills() {
         <span>${escapeHTML(sk.description || sk.source || '')}</span>
       </div>
       <div class="custom-row-actions">
-        <label class="toggle-row" title="Include this skill in every chat">
+        <label class="toggle-row" title="Pin this skill to load automatically in EVERY session (leave OFF for on-demand only)">
           <input type="checkbox" ${sk.enabled ? 'checked' : ''}>
-          <span>Active</span>
+          <span>Always On</span>
         </label>
         <button class="btn-ghost btn-sm">Delete</button>
       </div>
@@ -1982,7 +2005,7 @@ function renderCustomSkills() {
     row.querySelector('input').addEventListener('change', async (e) => {
       await window.hermesSkills?.toggle(sk.id, e.target.checked);
       await refreshSkillsAndMemory();
-      showToast(`${sk.name} ${e.target.checked ? 'enabled' : 'disabled'}`);
+      showToast(`${sk.name}: ${e.target.checked ? 'Always On (every session)' : 'On-Demand only'}`);
     });
     row.querySelector('button').addEventListener('click', async () => {
       await window.hermesSkills?.delete(sk.id);

@@ -1187,7 +1187,7 @@ function buildEffectiveSystemPrompt() {
       'You are running inside Hermes Sunset on Windows with native Computer Use, Headless Chromium Browser, Memory, Skills, and local system tools enabled.',
       `Current working directory: ${settings.workDir || 'User Home'}`,
       'You CAN directly access local files (read_file, write_file, edit_file, list_directory, search_files), run PowerShell commands (run_powershell), capture & view the desktop screen (computer_screenshot), list/focus windows (computer_list_windows, computer_focus_window), click/scroll/type on Windows (computer_click, computer_scroll, computer_type), launch apps (computer_open_app), browse JS webpages & take webpage screenshots (browser_browse), read/write clipboard (clipboard_read, clipboard_write), save cross-session memories (memory_save/list/delete), and install SKILL.md files (install_skill).',
-      'Always use your tools directly instead of saying you cannot access the filesystem, screen, browser, or local apps. Keep answers concise and helpful.'
+      'Always use native tool/function calling directly instead of saying you cannot access the filesystem, screen, browser, or local apps. NEVER print raw JSON tool calls like {"name": "...", "parameters": {...}} as plain text. Keep answers concise and helpful.'
     );
   }
   return parts.join('\n');
@@ -1465,6 +1465,60 @@ async function streamCompletionOnce(modelId, apiMessages, tools, { onText, onRea
   return { text: fullText, reasoning: fullReasoning, toolCalls, tokens: totalTokens };
 }
 
+// Fallback parser for open-weights models (Llama/Qwen/Mistral via FreeLLMAPI) that emit
+// raw JSON tool calls like {"name": "run_powershell", "parameters": {...}} in text instead of delta.tool_calls
+function extractTextToolCalls(text, validNames) {
+  if (!text || !validNames || validNames.size === 0) return [];
+  const found = [];
+  let i = 0;
+  while (i < text.length) {
+    const start = text.indexOf('{', i);
+    if (start === -1) break;
+    let depth = 0;
+    let inStr = false;
+    let esc = false;
+    let end = -1;
+    for (let j = start; j < text.length; j++) {
+      const ch = text[j];
+      if (inStr) {
+        if (esc) esc = false;
+        else if (ch === '\\') esc = true;
+        else if (ch === '"') inStr = false;
+      } else {
+        if (ch === '"') inStr = true;
+        else if (ch === '{') depth++;
+        else if (ch === '}') {
+          depth--;
+          if (depth === 0) { end = j; break; }
+        }
+      }
+    }
+    if (end === -1) break;
+    const candidate = text.slice(start, end + 1);
+    if (candidate.includes('"name"')) {
+      try {
+        const obj = JSON.parse(candidate);
+        const fnName = obj?.name || obj?.function?.name;
+        const fnArgs = obj?.arguments ?? obj?.parameters ?? obj?.function?.arguments ?? {};
+        if (typeof fnName === 'string' && validNames.has(fnName)) {
+          found.push({
+            id: `textcall_${Date.now()}_${found.length}`,
+            type: 'function',
+            function: {
+              name: fnName,
+              arguments: typeof fnArgs === 'string' ? fnArgs : JSON.stringify(fnArgs || {}),
+            },
+          });
+        }
+      } catch {
+        // Not valid JSON
+      }
+    }
+    i = end + 1;
+  }
+  return found;
+}
+
 async function runAgentTurn(session, targetMsg, runState, signal, onUpdate) {
   const apiMessages = [
     { role: 'system', content: buildEffectiveSystemPrompt() },
@@ -1472,6 +1526,7 @@ async function runAgentTurn(session, targetMsg, runState, signal, onUpdate) {
   ];
 
   let useTools = Boolean(settings.cuaEnabled && window.hermesTools && cachedToolDefs.length > 0);
+  const validToolNames = new Set(cachedToolDefs.map((t) => t.function?.name).filter(Boolean));
   const MAX_STEPS = 14;
 
   for (let step = 0; step < MAX_STEPS; step++) {
@@ -1479,6 +1534,7 @@ async function runAgentTurn(session, targetMsg, runState, signal, onUpdate) {
     runState.statusLabel = step === 0 ? `Streaming from ${runState.model}…` : `Reasoning after tool step ${step}…`;
     if (activeSessionId === session.id) syncActiveSessionControls();
 
+    const contentBeforeStep = targetMsg.content;
     const callbacks = {
       onText: (chunk) => { targetMsg.content += chunk; onUpdate(false); },
       onReasoning: (chunk) => { targetMsg.reasoning += chunk; onUpdate(true); },
@@ -1498,6 +1554,17 @@ async function runAgentTurn(session, targetMsg, runState, signal, onUpdate) {
     }
 
     if (turnResult.tokens) targetMsg.tokens += turnResult.tokens;
+
+    // Catch models that output tool calls as plain JSON text instead of structured tool_calls
+    if ((!turnResult.toolCalls || turnResult.toolCalls.length === 0) && useTools && turnResult.text) {
+      const recovered = extractTextToolCalls(turnResult.text, validToolNames);
+      if (recovered.length > 0) {
+        turnResult.toolCalls = recovered;
+        turnResult.text = '';
+        targetMsg.content = contentBeforeStep;
+        onUpdate(true);
+      }
+    }
 
     if (!turnResult.toolCalls || turnResult.toolCalls.length === 0) {
       if (!targetMsg.tokens) {

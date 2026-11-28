@@ -62,6 +62,9 @@ ipcMain.handle('window:is-maximized', () => {
 
 ipcMain.handle('app:version', () => app.getVersion());
 
+ipcMain.handle('freellmapi:setup', () => require('./freellmapi.cjs').setup((msg) => mainWindow?.webContents.send('freellmapi:status', msg)));
+ipcMain.handle('freellmapi:dashboard', () => shell.openExternal('http://127.0.0.1:3001'));
+
 app.whenReady().then(() => {
   createWindow();
   app.on('activate', () => {

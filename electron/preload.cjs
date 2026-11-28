@@ -12,3 +12,13 @@ contextBridge.exposeInMainWorld('hermesWindow', {
     return () => ipcRenderer.removeListener('window:maximized', handler);
   },
 });
+
+contextBridge.exposeInMainWorld('freellmapi', {
+  setup: () => ipcRenderer.invoke('freellmapi:setup'),
+  openDashboard: () => ipcRenderer.invoke('freellmapi:dashboard'),
+  onStatus: (cb) => {
+    const handler = (_event, msg) => cb(msg);
+    ipcRenderer.on('freellmapi:status', handler);
+    return () => ipcRenderer.removeListener('freellmapi:status', handler);
+  },
+});

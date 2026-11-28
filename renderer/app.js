@@ -422,7 +422,17 @@ async function sendMessage(rawText) {
     if (settings.provider === 'preview' || !settings.baseUrl) {
       await streamPreviewResponse(content, assistantMsg, abortController.signal);
     } else {
-      await streamOpenAICompatible(session, assistantMsg, abortController.signal);
+      await streamOpenAICompatible(session, assistantMsg, abortController.signal).catch(async (err) => {
+        // FreeLLMAPI closed, or its key changed: start it / fetch the new key quietly, then retry once
+        const fixable = err.name === 'TypeError' || /^HTTP 40[13]/.test(err.message);
+        if (settings.provider !== 'freellmapi' || !fixable || !window.freellmapi) throw err;
+        const r = await window.freellmapi.setup();
+        if (!r.ok) throw new Error(r.error);
+        Object.assign(settings, { baseUrl: r.baseUrl, apiKey: r.key });
+        saveSettings();
+        assistantMsg.content = '';
+        await streamOpenAICompatible(session, assistantMsg, abortController.signal);
+      });
     }
   } catch (err) {
     if (err.name === 'AbortError') {
@@ -570,6 +580,20 @@ function syncSettingsForm() {
   document.getElementById('set-fireflies').checked = Boolean(settings.fireflies);
 }
 
+// FreeLLMAPI preset: installs/starts FreeLLMAPI if needed and fills in its key, then saves (electron/freellmapi.cjs)
+async function connectFreeLLMAPI() {
+  if (!window.freellmapi) return showToast('Paste your freellmapi- key from the FreeLLMAPI tray icon');
+  const off = window.freellmapi.onStatus(showToast);
+  showToast('Connecting to FreeLLMAPI…');
+  const r = await window.freellmapi.setup().catch((e) => ({ ok: false, error: String(e) }));
+  off();
+  if (!r.ok) return showToast(r.error);
+  document.getElementById('set-baseurl').value = r.baseUrl;
+  document.getElementById('set-apikey').value = r.key;
+  document.getElementById('btn-save-settings')?.click();
+  showToast('FreeLLMAPI connected. Add a free provider key in its dashboard if you have none yet.');
+}
+
 function initSettingsEvents() {
   const providerEl = document.getElementById('set-provider');
   providerEl?.addEventListener('change', () => {
@@ -578,6 +602,7 @@ function initSettingsEvents() {
       document.getElementById('set-baseurl').value = p.baseUrl;
       document.getElementById('set-model').value = p.model;
     }
+    if (providerEl.value === 'freellmapi') connectFreeLLMAPI();
   });
 
   document.getElementById('set-temp')?.addEventListener('input', (e) => {

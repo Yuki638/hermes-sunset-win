@@ -899,6 +899,121 @@ function renderExecutionDrawerHTML(m) {
   `;
 }
 
+function bindBubbleInteractions(container) {
+  container.querySelectorAll('.code-copy').forEach((btn) => {
+    if (btn.dataset.bound) return;
+    btn.dataset.bound = '1';
+    btn.addEventListener('click', () => {
+      const pre = btn.closest('.code-block')?.querySelector('pre');
+      if (pre) {
+        navigator.clipboard.writeText(pre.textContent || '');
+        btn.textContent = 'Copied!';
+        setTimeout(() => { btn.textContent = 'Copy'; }, 1400);
+      }
+    });
+  });
+
+  container.querySelectorAll('.msg-img-thumb').forEach((img) => {
+    if (img.dataset.bound) return;
+    img.dataset.bound = '1';
+    img.addEventListener('click', () => {
+      openLightbox(img.dataset.lightboxSrc || img.src, img.dataset.lightboxCap || 'Image');
+    });
+  });
+
+  container.querySelectorAll('.msg-file-pill').forEach((btn) => {
+    if (btn.dataset.bound) return;
+    btn.dataset.bound = '1';
+    btn.addEventListener('click', () => {
+      const p = btn.dataset.openPath;
+      if (p && window.hermesTools?.openPath) window.hermesTools.openPath(p);
+    });
+  });
+
+  container.querySelectorAll('.retry-btn').forEach((btn) => {
+    if (btn.dataset.bound) return;
+    btn.dataset.bound = '1';
+    btn.addEventListener('click', () => {
+      const idx = Number(btn.dataset.retryIdx);
+      const s = getActiveSession();
+      if (!s || Number.isNaN(idx)) return;
+      const prevUser = s.messages[idx - 1];
+      if (!prevUser || prevUser.role !== 'user') return;
+      s.messages.splice(idx - 1, 2);
+      pendingImages = [...(prevUser.images || [])];
+      pendingFiles = [...(prevUser.files || [])];
+      sendMessage(prevUser.content);
+    });
+  });
+}
+
+function buildMessageFooterHTML(m, msgIdx) {
+  if (m.role !== 'assistant' || (!m.durationMs && !m.tokens && !m.failed)) return '';
+  const metaParts = [];
+  if (m.model) metaParts.push(m.model.split('/').pop());
+  if (m.durationMs) metaParts.push(`${(m.durationMs / 1000).toFixed(1)}s`);
+  if (m.tokens) metaParts.push(`${Number(m.tokens).toLocaleString()} tokens`);
+  const retryBtnHTML = m.failed ? `<button class="retry-btn" data-retry-idx="${msgIdx}">↻ Retry</button>` : '';
+  return `<div class="msg-footer"><span>${escapeHTML(metaParts.join(' · '))}</span>${retryBtnHTML}</div>`;
+}
+
+let streamRafId = 0;
+let pendingStreamUpdate = null;
+
+function scheduleStreamingUpdate(sessionId, msgIdx, m, updateDrawer = false) {
+  if (activeSessionId !== sessionId) return;
+  if (!pendingStreamUpdate || pendingStreamUpdate.sessionId !== sessionId || pendingStreamUpdate.msgIdx !== msgIdx) {
+    pendingStreamUpdate = { sessionId, msgIdx, m, updateDrawer };
+  } else if (updateDrawer) {
+    pendingStreamUpdate.updateDrawer = true;
+  }
+  if (streamRafId) return;
+  streamRafId = requestAnimationFrame(() => {
+    streamRafId = 0;
+    const job = pendingStreamUpdate;
+    pendingStreamUpdate = null;
+    if (!job || activeSessionId !== job.sessionId) return;
+    updateMessageRowInPlace(job.msgIdx, job.m, job.updateDrawer);
+  });
+}
+
+function updateMessageRowInPlace(msgIdx, m, updateDrawer = false) {
+  const list = document.getElementById('messages-list');
+  const scroll = document.getElementById('messages-scroll');
+  if (!list) return;
+  const row = list.querySelector(`.msg[data-msg-idx="${msgIdx}"]`);
+  if (!row) {
+    renderMessages();
+    return;
+  }
+  const nearBottom = !scroll || (scroll.scrollHeight - scroll.scrollTop - scroll.clientHeight < 160);
+
+  if (updateDrawer) {
+    const drawerSlot = row.querySelector('.msg-drawer-slot');
+    if (drawerSlot) {
+      const wasOpen = drawerSlot.querySelector('details')?.open;
+      drawerSlot.innerHTML = renderExecutionDrawerHTML(m);
+      const det = drawerSlot.querySelector('details');
+      if (det && wasOpen) det.open = true;
+      bindBubbleInteractions(drawerSlot);
+    }
+  }
+
+  const bodySlot = row.querySelector('.msg-body-slot');
+  if (bodySlot) {
+    bodySlot.innerHTML = m.content ? renderMarkdown(m.content) : (m.toolSteps?.length || m.reasoning ? '' : '...');
+    bindBubbleInteractions(bodySlot);
+  }
+
+  const footerSlot = row.querySelector('.msg-footer-slot');
+  if (footerSlot) {
+    footerSlot.innerHTML = buildMessageFooterHTML(m, msgIdx);
+    bindBubbleInteractions(footerSlot);
+  }
+
+  if (scroll && nearBottom) scroll.scrollTop = scroll.scrollHeight;
+}
+
 function renderMessages() {
   const welcome = document.getElementById('welcome-card');
   const list = document.getElementById('messages-list');
@@ -918,6 +1033,7 @@ function renderMessages() {
   session.messages.forEach((m, msgIdx) => {
     const row = document.createElement('div');
     row.className = `msg ${m.role}`;
+    row.dataset.msgIdx = String(msgIdx);
 
     const imgsHTML = m.images?.length
       ? `<div class="msg-images">${m.images.map((im) =>
@@ -933,62 +1049,16 @@ function renderMessages() {
 
     const drawerHTML = m.role === 'assistant' ? renderExecutionDrawerHTML(m) : '';
     const bodyHTML = m.content ? renderMarkdown(m.content) : (m.toolSteps?.length || m.reasoning ? '' : '...');
-
-    let footerHTML = '';
-    if (m.role === 'assistant' && (m.durationMs || m.tokens || m.failed)) {
-      const metaParts = [];
-      if (m.model) metaParts.push(m.model.split('/').pop());
-      if (m.durationMs) metaParts.push(`${(m.durationMs / 1000).toFixed(1)}s`);
-      if (m.tokens) metaParts.push(`${Number(m.tokens).toLocaleString()} tokens`);
-      const retryBtnHTML = m.failed ? `<button class="retry-btn" data-retry-idx="${msgIdx}">↻ Retry</button>` : '';
-      footerHTML = `<div class="msg-footer"><span>${escapeHTML(metaParts.join(' · '))}</span>${retryBtnHTML}</div>`;
-    }
+    const footerHTML = buildMessageFooterHTML(m, msgIdx);
 
     row.innerHTML = `
       <div class="msg-avatar">${m.role === 'user' ? 'YU' : '✦'}</div>
-      <div class="msg-bubble">${imgsHTML}${filesHTML}${drawerHTML}${bodyHTML}${footerHTML}</div>
+      <div class="msg-bubble">${imgsHTML}${filesHTML}<div class="msg-drawer-slot">${drawerHTML}</div><div class="msg-body-slot">${bodyHTML}</div><div class="msg-footer-slot">${footerHTML}</div></div>
     `;
     list.appendChild(row);
   });
 
-  list.querySelectorAll('.code-copy').forEach((btn) => {
-    btn.addEventListener('click', () => {
-      const pre = btn.closest('.code-block')?.querySelector('pre');
-      if (pre) {
-        navigator.clipboard.writeText(pre.textContent || '');
-        btn.textContent = 'Copied!';
-        setTimeout(() => { btn.textContent = 'Copy'; }, 1400);
-      }
-    });
-  });
-
-  list.querySelectorAll('.msg-img-thumb').forEach((img) => {
-    img.addEventListener('click', () => {
-      openLightbox(img.dataset.lightboxSrc || img.src, img.dataset.lightboxCap || 'Image');
-    });
-  });
-
-  list.querySelectorAll('.msg-file-pill').forEach((btn) => {
-    btn.addEventListener('click', () => {
-      const p = btn.dataset.openPath;
-      if (p && window.hermesTools?.openPath) window.hermesTools.openPath(p);
-    });
-  });
-
-  list.querySelectorAll('.retry-btn').forEach((btn) => {
-    btn.addEventListener('click', () => {
-      const idx = Number(btn.dataset.retryIdx);
-      const s = getActiveSession();
-      if (!s || Number.isNaN(idx)) return;
-      const prevUser = s.messages[idx - 1];
-      if (!prevUser || prevUser.role !== 'user') return;
-      s.messages.splice(idx - 1, 2);
-      pendingImages = [...(prevUser.images || [])];
-      pendingFiles = [...(prevUser.files || [])];
-      sendMessage(prevUser.content);
-    });
-  });
-
+  bindBubbleInteractions(list);
   if (scroll) scroll.scrollTop = scroll.scrollHeight;
 }
 
@@ -1198,6 +1268,7 @@ async function sendMessage(rawText) {
     failed: false,
   };
   session.messages.push(assistantMsg);
+  const assistantMsgIdx = session.messages.length - 1;
 
   const ac = new AbortController();
   const startedAt = Date.now();
@@ -1217,8 +1288,8 @@ async function sendMessage(rawText) {
     updateContextPill();
   }
 
-  const maybeRenderActive = () => {
-    if (activeSessionId === sessionId) renderMessages();
+  const maybeRenderActive = (updateDrawer = false) => {
+    scheduleStreamingUpdate(sessionId, assistantMsgIdx, assistantMsg, updateDrawer);
   };
 
   try {
@@ -1409,8 +1480,8 @@ async function runAgentTurn(session, targetMsg, runState, signal, onUpdate) {
     if (activeSessionId === session.id) syncActiveSessionControls();
 
     const callbacks = {
-      onText: (chunk) => { targetMsg.content += chunk; onUpdate(); },
-      onReasoning: (chunk) => { targetMsg.reasoning += chunk; onUpdate(); },
+      onText: (chunk) => { targetMsg.content += chunk; onUpdate(false); },
+      onReasoning: (chunk) => { targetMsg.reasoning += chunk; onUpdate(true); },
     };
 
     let turnResult;
@@ -1457,7 +1528,7 @@ async function runAgentTurn(session, targetMsg, runState, signal, onUpdate) {
       targetMsg.toolSteps.push(stepRecord);
       runState.statusLabel = `Executing ${name} (step ${targetMsg.toolSteps.length})…`;
       if (activeSessionId === session.id) syncActiveSessionControls();
-      onUpdate();
+      onUpdate(true);
 
       const approved = await requestToolApproval(name, parsedArgs);
       let result;
@@ -1492,7 +1563,7 @@ async function runAgentTurn(session, targetMsg, runState, signal, onUpdate) {
         toolContentForModel = pretty;
       }
 
-      onUpdate();
+      onUpdate(true);
 
       apiMessages.push({
         role: 'tool',

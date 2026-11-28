@@ -532,7 +532,10 @@ html, body {
 .msg {
   display: flex;
   gap: 12px;
-  animation: msgIn 0.25s ease;
+}
+
+.msg.msg-enter {
+  animation: msgIn 0.2s ease;
 }
 
 @keyframes msgIn {

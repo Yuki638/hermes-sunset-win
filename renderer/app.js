@@ -110,6 +110,8 @@ const DEFAULT_SETTINGS = {
   cuaEnabled: true,
   yoloMode: true,
   workDir: '',
+  userName: 'You',
+  userPfp: '',
 };
 
 let settings = loadJSON(STORAGE_SETTINGS, DEFAULT_SETTINGS);
@@ -1014,6 +1016,25 @@ function updateMessageRowInPlace(msgIdx, m, updateDrawer = false) {
   if (scroll && nearBottom) scroll.scrollTop = scroll.scrollHeight;
 }
 
+function getUserInitials() {
+  const name = String(settings.userName || 'You').trim();
+  const parts = name.split(/\s+/).filter(Boolean);
+  if (parts.length >= 2) return (parts[0][0] + parts[1][0]).toUpperCase();
+  return name.slice(0, 2).toUpperCase() || 'YU';
+}
+
+function renderProfilePreview() {
+  const box = document.getElementById('profile-avatar-preview');
+  const inp = document.getElementById('set-username');
+  if (inp && document.activeElement !== inp) inp.value = settings.userName || 'You';
+  if (!box) return;
+  if (settings.userPfp) {
+    box.innerHTML = `<img src="${settings.userPfp}" alt="Profile picture">`;
+  } else {
+    box.textContent = getUserInitials();
+  }
+}
+
 function renderMessages() {
   const welcome = document.getElementById('welcome-card');
   const list = document.getElementById('messages-list');
@@ -1051,8 +1072,18 @@ function renderMessages() {
     const bodyHTML = m.content ? renderMarkdown(m.content) : (m.toolSteps?.length || m.reasoning ? '' : '...');
     const footerHTML = buildMessageFooterHTML(m, msgIdx);
 
+    const senderName = m.role === 'user'
+      ? (settings.userName || 'You')
+      : ((m.model || session.model || settings.model || 'Hermes').split('/').pop());
+    const avatarInner = m.role === 'user'
+      ? (settings.userPfp ? `<img src="${settings.userPfp}" alt="${escapeHTML(senderName)}">` : escapeHTML(getUserInitials()))
+      : '✦';
+
     row.innerHTML = `
-      <div class="msg-avatar">${m.role === 'user' ? 'YU' : '✦'}</div>
+      <div class="msg-sender">
+        <span class="msg-sender-name" title="${escapeHTML(senderName)}">${escapeHTML(senderName)}</span>
+        <div class="msg-avatar">${avatarInner}</div>
+      </div>
       <div class="msg-bubble">${imgsHTML}${filesHTML}<div class="msg-drawer-slot">${drawerHTML}</div><div class="msg-body-slot">${bodyHTML}</div><div class="msg-footer-slot">${footerHTML}</div></div>
     `;
     list.appendChild(row);
@@ -1544,9 +1575,11 @@ async function runAgentTurn(session, targetMsg, runState, signal, onUpdate) {
     try {
       turnResult = await streamCompletionOnce(runState.model, apiMessages, useTools ? cachedToolDefs : null, callbacks, signal);
     } catch (err) {
-      if (useTools && (err.status === 400 || err.status === 422) && /tool|function/i.test(err.body || err.message)) {
+      const errMsg = `${err.body || ''} ${err.message || ''}`;
+      const lacksTools = (err.status === 400 || err.status === 422 || err.status === 429) && /tool|function|lacks tool/i.test(errMsg);
+      if (useTools && lacksTools) {
         useTools = false;
-        showToast('This model does not support tool calling — retrying in standard chat mode', 3600);
+        showToast(`${runState.model} lacks native tool-calling — retrying in standard chat mode`, 3800);
         turnResult = await streamCompletionOnce(runState.model, apiMessages, null, callbacks, signal);
       } else {
         throw err;
@@ -2074,9 +2107,57 @@ function syncSettingsForm() {
   document.getElementById('blur-readout').textContent = `${settings.blur}px`;
   document.getElementById('set-pixelated').checked = Boolean(settings.pixelated);
   document.getElementById('set-fireflies').checked = Boolean(settings.fireflies);
+  renderProfilePreview();
 }
 
 function initSettingsEvents() {
+  document.getElementById('set-username')?.addEventListener('input', (e) => {
+    settings.userName = e.target.value.trim() || 'You';
+    saveSettings();
+    renderProfilePreview();
+    renderMessages();
+  });
+
+  const hiddenPfpInput = document.getElementById('hidden-pfp-input');
+  const applyPfpDataUrl = async (rawDataUrl) => {
+    if (!rawDataUrl) return;
+    settings.userPfp = await compressImageDataUrl(rawDataUrl, 192, 0.86);
+    saveSettings();
+    renderProfilePreview();
+    renderMessages();
+    showToast('Profile picture updated');
+  };
+
+  document.getElementById('btn-upload-pfp')?.addEventListener('click', async () => {
+    if (window.hermesTools?.pickImages) {
+      const imgs = await window.hermesTools.pickImages();
+      if (imgs && imgs[0]?.dataUrl) await applyPfpDataUrl(imgs[0].dataUrl);
+      return;
+    }
+    hiddenPfpInput?.click();
+  });
+
+  hiddenPfpInput?.addEventListener('change', async (e) => {
+    const f = e.target.files?.[0];
+    if (!f) return;
+    const dataUrl = await new Promise((res) => {
+      const r = new FileReader();
+      r.onload = () => res(String(r.result || ''));
+      r.onerror = () => res('');
+      r.readAsDataURL(f);
+    });
+    await applyPfpDataUrl(dataUrl);
+    e.target.value = '';
+  });
+
+  document.getElementById('btn-clear-pfp')?.addEventListener('click', () => {
+    settings.userPfp = '';
+    saveSettings();
+    renderProfilePreview();
+    renderMessages();
+    showToast('Profile picture removed');
+  });
+
   const providerEl = document.getElementById('set-provider');
   providerEl?.addEventListener('change', () => {
     const p = PROVIDER_PRESETS[providerEl.value];

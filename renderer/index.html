@@ -415,6 +415,24 @@
             </div>
 
             <div class="settings-card">
+              <h3>User Profile</h3>
+              <div class="profile-row">
+                <div class="profile-avatar-preview" id="profile-avatar-preview">YU</div>
+                <div class="profile-controls">
+                  <div class="field">
+                    <label for="set-username">Display Name</label>
+                    <input type="text" id="set-username" placeholder="Your name (shown above your PFP)">
+                  </div>
+                  <div class="settings-actions">
+                    <button class="btn-gold btn-sm" id="btn-upload-pfp">Upload PFP</button>
+                    <button class="btn-ghost btn-sm" id="btn-clear-pfp">Remove</button>
+                    <input type="file" id="hidden-pfp-input" accept="image/*" hidden>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <div class="settings-card">
               <h3>Twilight Atmosphere</h3>
               <div class="field">
                 <label for="set-dim">Backdrop Dimness <span id="dim-readout">46%</span></label>

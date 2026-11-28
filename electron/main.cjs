@@ -91,6 +91,67 @@ ipcMain.handle('fs:pick-folder', async (_event, currentPath) => {
   return res.filePaths[0];
 });
 
+ipcMain.handle('fs:pick-attachments', async () => {
+  const res = await dialog.showOpenDialog(mainWindow, {
+    title: 'Attach Documents or Pictures',
+    properties: ['openFile', 'multiSelections'],
+    filters: [
+      { name: 'All Files', extensions: ['*'] },
+      { name: 'Images', extensions: ['png', 'jpg', 'jpeg', 'webp', 'gif', 'bmp'] },
+      { name: 'Documents & Code', extensions: ['md', 'txt', 'pdf', 'json', 'yaml', 'yml', 'csv', 'py', 'js', 'ts', 'html', 'css', 'ps1', 'bat', 'log', 'xml', 'toml', 'ini'] },
+    ],
+  });
+  if (res.canceled || !res.filePaths.length) return [];
+
+  const imageMimeMap = {
+    '.png': 'image/png',
+    '.jpg': 'image/jpeg',
+    '.jpeg': 'image/jpeg',
+    '.webp': 'image/webp',
+    '.gif': 'image/gif',
+    '.bmp': 'image/bmp',
+  };
+
+  const out = [];
+  for (const fp of res.filePaths.slice(0, 6)) {
+    try {
+      const stat = fs.statSync(fp);
+      const ext = path.extname(fp).toLowerCase();
+      const name = path.basename(fp);
+      if (imageMimeMap[ext]) {
+        const buf = fs.readFileSync(fp);
+        out.push({
+          kind: 'image',
+          name,
+          path: fp,
+          size: stat.size,
+          ext: ext.replace(/^\./, '').toUpperCase() || 'IMG',
+          dataUrl: `data:${imageMimeMap[ext]};base64,${buf.toString('base64')}`,
+        });
+      } else {
+        const maxRead = Math.min(stat.size, 36000);
+        const fd = fs.openSync(fp, 'r');
+        const buf = Buffer.alloc(maxRead);
+        const bytesRead = fs.readSync(fd, buf, 0, maxRead, 0);
+        fs.closeSync(fd);
+        const slice = buf.subarray(0, bytesRead);
+        const isBinary = slice.includes(0);
+        out.push({
+          kind: 'file',
+          name,
+          path: fp,
+          size: stat.size,
+          ext: ext.replace(/^\./, '').toUpperCase() || 'FILE',
+          binary: isBinary,
+          truncated: stat.size > maxRead,
+          textContent: isBinary ? '' : slice.toString('utf8'),
+        });
+      }
+    } catch {}
+  }
+  return out;
+});
+
 ipcMain.handle('fs:pick-images', async () => {
   const res = await dialog.showOpenDialog(mainWindow, {
     title: 'Attach Image(s)',

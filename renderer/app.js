@@ -116,6 +116,7 @@ let activeSessionId = null;
 let abortController = null;
 let availableModels = [...ROUTING_STRATEGIES];
 let pendingImages = []; // [{ name, dataUrl, path? }]
+let pendingFiles = [];  // [{ name, path?, size, ext, binary?, truncated?, textContent? }]
 let cachedToolDefs = [];
 let lastPreviewShot = null;
 let apiKeyRevealed = false;
@@ -492,9 +493,16 @@ function compressImageDataUrl(dataUrl, maxDim = 1280, quality = 0.84) {
   });
 }
 
+function formatBytes(bytes) {
+  const n = Number(bytes) || 0;
+  if (n < 1024) return `${n} B`;
+  if (n < 1024 * 1024) return `${(n / 1024).toFixed(1)} KB`;
+  return `${(n / (1024 * 1024)).toFixed(1)} MB`;
+}
+
 async function addAttachmentImage(name, rawDataUrl, filePath = '') {
-  if (pendingImages.length >= 4) {
-    showToast('Maximum 4 images per message');
+  if (pendingImages.length + pendingFiles.length >= 6) {
+    showToast('Maximum 6 attachments per message');
     return;
   }
   const dataUrl = await compressImageDataUrl(rawDataUrl);
@@ -502,16 +510,26 @@ async function addAttachmentImage(name, rawDataUrl, filePath = '') {
   renderAttachmentStrip();
 }
 
+function addAttachmentFile(fileObj) {
+  if (pendingImages.length + pendingFiles.length >= 6) {
+    showToast('Maximum 6 attachments per message');
+    return;
+  }
+  pendingFiles.push(fileObj);
+  renderAttachmentStrip();
+}
+
 function renderAttachmentStrip() {
   const strip = document.getElementById('attach-strip');
   if (!strip) return;
-  if (pendingImages.length === 0) {
+  if (pendingImages.length === 0 && pendingFiles.length === 0) {
     strip.hidden = true;
     strip.innerHTML = '';
     return;
   }
   strip.hidden = false;
   strip.innerHTML = '';
+
   pendingImages.forEach((img, idx) => {
     const chip = document.createElement('div');
     chip.className = 'attach-thumb';
@@ -527,18 +545,56 @@ function renderAttachmentStrip() {
     });
     strip.appendChild(chip);
   });
+
+  pendingFiles.forEach((f, idx) => {
+    const chip = document.createElement('div');
+    chip.className = 'attach-thumb';
+    chip.innerHTML = `
+      <span class="attach-file-badge">${escapeHTML((f.ext || 'FILE').slice(0, 5))}</span>
+      <div class="attach-meta">
+        <span title="${escapeHTML(f.path || f.name)}">${escapeHTML(f.name)}</span>
+        <span class="attach-size">${formatBytes(f.size)}</span>
+      </div>
+      <button class="attach-remove" title="Remove file" aria-label="Remove file">×</button>
+    `;
+    chip.querySelector('.attach-remove').addEventListener('click', () => {
+      pendingFiles.splice(idx, 1);
+      renderAttachmentStrip();
+    });
+    strip.appendChild(chip);
+  });
 }
 
 async function handleFileList(files) {
   for (const f of Array.from(files || [])) {
-    if (!f.type.startsWith('image/')) continue;
-    const dataUrl = await new Promise((res) => {
-      const r = new FileReader();
-      r.onload = () => res(String(r.result || ''));
-      r.onerror = () => res('');
-      r.readAsDataURL(f);
-    });
-    if (dataUrl) await addAttachmentImage(f.name, dataUrl);
+    if (f.type && f.type.startsWith('image/')) {
+      const dataUrl = await new Promise((res) => {
+        const r = new FileReader();
+        r.onload = () => res(String(r.result || ''));
+        r.onerror = () => res('');
+        r.readAsDataURL(f);
+      });
+      if (dataUrl) await addAttachmentImage(f.name, dataUrl, f.path || '');
+    } else {
+      const ext = (f.name.includes('.') ? f.name.split('.').pop() : 'FILE').toUpperCase();
+      const buf = await f.slice(0, 36000).arrayBuffer().catch(() => null);
+      let isBinary = true;
+      let textContent = '';
+      if (buf) {
+        const bytes = new Uint8Array(buf);
+        isBinary = bytes.includes(0);
+        if (!isBinary) textContent = new TextDecoder().decode(bytes);
+      }
+      addAttachmentFile({
+        name: f.name,
+        path: f.path || '',
+        size: f.size || 0,
+        ext,
+        binary: isBinary,
+        truncated: (f.size || 0) > 36000,
+        textContent,
+      });
+    }
   }
 }
 
@@ -739,12 +795,18 @@ function renderMessages() {
         ).join('')}</div>`
       : '';
 
+    const filesHTML = m.files?.length
+      ? `<div class="msg-files">${m.files.map((f) =>
+          `<button class="msg-file-pill" data-open-path="${escapeHTML(f.path || '')}" title="${escapeHTML(f.path || f.name)}"><span class="attach-file-badge">${escapeHTML((f.ext || 'FILE').slice(0, 5))}</span><span>${escapeHTML(f.name)}</span></button>`
+        ).join('')}</div>`
+      : '';
+
     const drawerHTML = m.role === 'assistant' ? renderToolDrawerHTML(m.toolSteps) : '';
     const bodyHTML = m.content ? renderMarkdown(m.content) : (m.toolSteps?.length ? '' : '...');
 
     row.innerHTML = `
       <div class="msg-avatar">${m.role === 'user' ? 'YU' : '✦'}</div>
-      <div class="msg-bubble">${imgsHTML}${drawerHTML}${bodyHTML}</div>
+      <div class="msg-bubble">${imgsHTML}${filesHTML}${drawerHTML}${bodyHTML}</div>
     `;
     list.appendChild(row);
   }
@@ -763,6 +825,13 @@ function renderMessages() {
   list.querySelectorAll('.msg-img-thumb').forEach((img) => {
     img.addEventListener('click', () => {
       openLightbox(img.dataset.lightboxSrc || img.src, img.dataset.lightboxCap || 'Image');
+    });
+  });
+
+  list.querySelectorAll('.msg-file-pill').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const p = btn.dataset.openPath;
+      if (p && window.hermesTools?.openPath) window.hermesTools.openPath(p);
     });
   });
 
@@ -852,37 +921,56 @@ function buildEffectiveSystemPrompt() {
 }
 
 function sessionMessageToAPI(m) {
+  let text = m.content || '';
+  if (m.role === 'user' && m.files && m.files.length > 0) {
+    const fileBlocks = m.files.map((f) => {
+      const header = `[Attached File: ${f.name}${f.path ? ` | Path: ${f.path}` : ''} | Size: ${formatBytes(f.size)}]`;
+      if (f.binary || !f.textContent) {
+        return `${header}\n(Binary or non-UTF8 file. Use read_file or run_powershell with the local path above to inspect it.)`;
+      }
+      return `${header}\n\`\`\`${(f.ext || '').toLowerCase()}\n${f.textContent}${f.truncated ? '\n... [truncated]' : ''}\n\`\`\``;
+    });
+    text = `${text}\n\n${fileBlocks.join('\n\n')}`.trim();
+  }
+
   if (m.role === 'user' && m.images && m.images.length > 0) {
     const parts = [];
-    if (m.content) parts.push({ type: 'text', text: m.content });
+    if (text) parts.push({ type: 'text', text });
     for (const im of m.images) {
       parts.push({ type: 'image_url', image_url: { url: im.dataUrl } });
     }
     return { role: 'user', content: parts };
   }
-  return { role: m.role, content: m.content || '' };
+  return { role: m.role, content: text };
 }
 
 async function sendMessage(rawText) {
   const content = String(rawText || '').trim();
-  const attached = [...pendingImages];
-  if (!content && attached.length === 0) return;
+  const attachedImgs = [...pendingImages];
+  const attachedFiles = [...pendingFiles];
+  if (!content && attachedImgs.length === 0 && attachedFiles.length === 0) return;
 
   pendingImages = [];
+  pendingFiles = [];
   renderAttachmentStrip();
 
   let session = getActiveSession();
-  const titleHint = (content || attached[0]?.name || 'New Session').slice(0, 38);
+  const titleHint = (content || attachedFiles[0]?.name || attachedImgs[0]?.name || 'New Session').slice(0, 38);
   if (!session) {
     session = createSession(titleHint);
   } else if (session.messages.length === 0) {
     session.title = titleHint;
   }
 
+  const defaultMsg = attachedFiles.length && !attachedImgs.length
+    ? 'Please inspect the attached file(s).'
+    : 'Please analyze the attached file(s) and image(s).';
+
   session.messages.push({
     role: 'user',
-    content: content || 'Please analyze the attached image(s).',
-    images: attached.length ? attached : undefined,
+    content: content || defaultMsg,
+    images: attachedImgs.length ? attachedImgs : undefined,
+    files: attachedFiles.length ? attachedFiles : undefined,
   });
   const assistantMsg = { role: 'assistant', content: '', toolSteps: [] };
   session.messages.push(assistantMsg);
@@ -1644,11 +1732,15 @@ async function boot() {
   });
 
   const hiddenFileInput = document.getElementById('hidden-file-input');
-  document.getElementById('btn-attach-img')?.addEventListener('click', async () => {
-    if (window.hermesTools?.pickImages) {
-      const imgs = await window.hermesTools.pickImages();
-      for (const im of imgs || []) {
-        await addAttachmentImage(im.name, im.dataUrl, im.path);
+  document.getElementById('btn-attach-files')?.addEventListener('click', async () => {
+    if (window.hermesTools?.pickAttachments) {
+      const items = await window.hermesTools.pickAttachments();
+      for (const item of items || []) {
+        if (item.kind === 'image') {
+          await addAttachmentImage(item.name, item.dataUrl, item.path);
+        } else {
+          addAttachmentFile(item);
+        }
       }
       return;
     }
@@ -1674,7 +1766,7 @@ async function boot() {
     showToast('Pasted image attached');
   });
 
-  // Drag-and-drop images onto composer
+  // Drag-and-drop any files or images onto composer
   const dropzone = document.getElementById('composer-dropzone');
   dropzone?.addEventListener('dragover', (e) => {
     e.preventDefault();
@@ -1686,7 +1778,7 @@ async function boot() {
     dropzone.classList.remove('drag-over');
     if (e.dataTransfer?.files?.length) {
       await handleFileList(e.dataTransfer.files);
-      showToast('Dropped image attached');
+      showToast('Attached dropped file(s)');
     }
   });
 
@@ -1697,7 +1789,7 @@ async function boot() {
   const triggerSend = () => {
     if (!input) return;
     const text = input.value;
-    if (!text.trim() && pendingImages.length === 0) return;
+    if (!text.trim() && pendingImages.length === 0 && pendingFiles.length === 0) return;
     input.value = '';
     input.style.height = 'auto';
     sendMessage(text);

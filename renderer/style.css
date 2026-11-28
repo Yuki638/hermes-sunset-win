@@ -1320,6 +1320,54 @@ html, body {
   white-space: nowrap;
 }
 
+.attach-file-badge {
+  font-family: var(--font-pixel);
+  font-size: 9px;
+  padding: 4px 6px;
+  border-radius: 6px;
+  background: rgba(255, 207, 77, 0.16);
+  border: 1px solid rgba(255, 207, 77, 0.4);
+  color: var(--gold);
+  text-transform: uppercase;
+  flex-shrink: 0;
+}
+
+.attach-meta {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.attach-size {
+  font-family: var(--font-mono);
+  font-size: 10px;
+  color: var(--text-dim);
+}
+
+.msg-files {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-bottom: 8px;
+}
+
+.msg-file-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 9px;
+  border-radius: 9px;
+  background: rgba(16, 7, 29, 0.55);
+  border: 1px solid rgba(255, 198, 88, 0.35);
+  color: var(--gold-soft);
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.msg-file-pill:hover {
+  border-color: var(--gold);
+}
+
 .attach-remove {
   border: none;
   background: rgba(255, 107, 125, 0.25);

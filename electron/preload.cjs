@@ -32,6 +32,7 @@ contextBridge.exposeInMainWorld('hermesTools', {
   listWindows: () => ipcRenderer.invoke('cua:windows'),
   defaultWorkDir: () => ipcRenderer.invoke('fs:default-workdir'),
   pickFolder: (currentPath) => ipcRenderer.invoke('fs:pick-folder', currentPath),
+  pickAttachments: () => ipcRenderer.invoke('fs:pick-attachments'),
   pickImages: () => ipcRenderer.invoke('fs:pick-images'),
   openPath: (targetPath) => ipcRenderer.invoke('fs:open-path', targetPath),
   openExternal: (url) => ipcRenderer.invoke('fs:open-external', url),

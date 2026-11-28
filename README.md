@@ -1,64 +1,72 @@
-# Hermes Sunset — Windows Edition
+# Hermes Sunset
 
-A standalone Windows desktop UI for **Hermes Agent** styled around a cozy pixel-art twilight sunset meadow aesthetic — deep twilight purples, magenta dusk clouds, warm sunset gold accents, frosted glass panels, and drifting ambient fireflies.
+A chat app for Windows with a pretty sunset meadow. It talks to free AI models through **FreeLLMAPI**.
 
-![Hermes Sunset Backdrop](renderer/assets/sunset-meadow.jpg)
-
----
-
-## How to Install (Pick Either Option — No Coding Needed)
-
-### Option 1: Fastest Way (Prebuilt `.exe`)
-
-1. Click **[Releases](../../releases/latest)** on the right side of this page.
-2. Download one of the files:
-   - **`Hermes Sunset-1.0.0-win-x64-nsis.exe`** — Normal Windows installer (adds a Desktop & Start Menu icon).
-   - **`Hermes Sunset-1.0.0-win-portable.exe`** — Portable app (no install, just double-click to open).
-3. Double-click the file you downloaded.
-4. If Windows shows a blue **"Windows protected your PC"** popup, click **`More info`** → **`Run anyway`**. *(This happens on free indie apps that don't pay for a Microsoft signing certificate.)*
+![Hermes Sunset](renderer/assets/sunset-meadow.jpg)
 
 ---
 
-### Option 2: Install From This Repo With 1 Script (No Node.js or npm Needed!)
+## Step 1: Get the app
 
-You do **not** need to install Node.js, npm, Git, or anything else beforehand. Follow these exact steps:
+1. On this page, click the green **`<> Code`** button.
+2. Click **`Download ZIP`**.
+3. Go to your **Downloads** folder.
+4. **Right-click** `hermes-sunset-win-main.zip` → click **`Extract All...`** → click **`Extract`**.
+5. A new folder opens. **Double-click** `install` (the file named `install.bat`).
+6. A blue box says "Windows protected your PC"? Click **`More info`** → **`Run anyway`**.
+7. A black window opens. **Do nothing. Wait 1 to 3 minutes.**
+8. The app opens by itself. Done!
 
-1. Scroll to the top of this page, click the green **`<> Code`** button, and click **`Download ZIP`**.
-2. Open your **Downloads** folder, right-click **`hermes-sunset-win-main.zip`**, and click **`Extract All...`** → **`Extract`**.
-   > **Important:** Make sure you extract the `.zip` first — don't run files directly inside the `.zip` folder!
-3. Open the extracted **`hermes-sunset-win-main`** folder.
-4. Find **`install.bat`** *(if file extensions are hidden on your PC, it's just called **`install`** with a gear icon / type "Windows Batch File")* and **double-click it**.
-   - **Using a terminal instead?** Open PowerShell or Command Prompt, `cd` into the extracted folder, and run:
-     ```powershell
-     .\install.bat
-     ```
-   - If Windows shows **"Windows protected your PC"**, click **`More info`** → **`Run anyway`**.
-5. **Wait 1–3 minutes** while the terminal window handles everything automatically:
-   - Downloads **Node.js & npm** automatically if your PC doesn't have them (no admin rights needed).
-   - Downloads all required packages and Electron automatically.
-   - Builds **Hermes Sunset**, installs it onto your Windows PC, creates **Desktop** & **Start Menu** shortcuts, and launches the app!
-6. **That's it!** Next time you want to use it, just open **Hermes Sunset** from your **Desktop** or **Start Menu**. You don't need to run `install.bat` again.
+Next time: just click **Hermes Sunset** on your Desktop.
+
+> Use this way, not the old file on the Releases page. That old file does not have FreeLLMAPI.
 
 ---
 
-## Quick Troubleshooting
+## Step 2: Connect the AI (one click)
 
-- **"Windows protected your PC" blue popup?** Click **`More info`** → **`Run anyway`**.
-- **Antivirus blocked something or download stopped halfway?** Just double-click **`install.bat`** again — it automatically detects incomplete downloads and repairs them.
-- **How do I uninstall it?** Open Windows **Settings → Apps → Installed apps**, search **`Hermes Sunset`**, and click **Uninstall**.
+1. In the app, click **Settings** on the left.
+2. Find **Backend Preset**. Pick **FreeLLMAPI (Local)**.
+3. **Wait.** Little messages at the bottom tell you what is happening.
+   The app installs FreeLLMAPI for you (if you don't have it), turns it on, and fills in the key. You type nothing.
+4. You see **"FreeLLMAPI connected"**. Good!
+
+You only do this **one time**. Later, if FreeLLMAPI is off or its key changes, the app fixes it by itself.
 
 ---
 
-## Features
+## Step 3: Give FreeLLMAPI one free key (one time)
 
-- **Pixel-Art Sunset Meadow UI**: Full-bleed crisp pixel-art backdrop with customizable dim/blur sliders and animated ambient twilight fireflies.
-- **Native Windows Frameless Chrome**: Custom drag bar with Windows Minimize, Maximize/Restore, and Close controls.
-- **Works With Multiple Backends**:
-  - **Hermes Agent** (`http://127.0.0.1:9119` or remote URL)
-  - **OpenRouter / OpenAI-Compatible APIs** (bring your own API key & model)
-  - **Ollama Local** (`http://127.0.0.1:11434/v1` — 100% free & local)
-  - **Built-in Preview Mode** so you can explore the interface immediately before connecting an API key.
-- **Streaming Chat & Markdown**: Real-time SSE token streaming, syntax-styled code blocks with one-click copy, conversation history, Markdown export, and reusable **Skills & Prompt Presets**.
+FreeLLMAPI needs at least one free key from an AI company. Without it, the AI can't answer.
+
+1. Open your browser and go to **http://localhost:3001**
+2. Click **Keys**.
+3. Get a free key from one of these (make a free account, copy the key):
+   - Groq: https://console.groq.com/keys
+   - Google Gemini: https://aistudio.google.com/apikey
+4. Paste it in FreeLLMAPI and save.
+
+Now go back to Hermes Sunset and say hi. 🎉
+
+---
+
+## Something broke?
+
+| You see | Do this |
+|---|---|
+| Blue box "Windows protected your PC" | Click **More info** → **Run anyway** |
+| The black install window stopped | Double-click `install` again. It fixes itself. |
+| "Could not install FreeLLMAPI" | Open the **Microsoft Store**, search **FreeLLMAPI**, click **Get**. Then pick FreeLLMAPI (Local) in Settings again. |
+| "FreeLLMAPI did not start" | Click Start, type **FreeLLMAPI**, open it. Then pick FreeLLMAPI (Local) in Settings again. |
+| "key was not found" | Click the FreeLLMAPI icon near the clock → **Copy Key** → paste it in Settings → **API Key** → **Save**. |
+| The AI answers with an error | You skipped **Step 3**. Add a free key. |
+| Remove the app | Windows **Settings → Apps → Installed apps** → **Hermes Sunset** → **Uninstall** |
+
+---
+
+## Other AI options (not needed)
+
+In **Settings → Backend Preset** you can also pick Hermes Agent, OpenRouter, OpenAI or Ollama, and type their address and key yourself.
 
 ---
 

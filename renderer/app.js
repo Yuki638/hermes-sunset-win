@@ -27,6 +27,11 @@ const PROVIDER_PRESETS = {
     baseUrl: 'https://api.openai.com/v1',
     model: 'gpt-4o-mini',
   },
+  freellmapi: {
+    label: 'FreeLLMAPI',
+    baseUrl: 'http://localhost:3001/v1',
+    model: 'auto',
+  },
   ollama: {
     label: 'Ollama Local',
     baseUrl: 'http://127.0.0.1:11434/v1',

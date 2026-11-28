@@ -1,7 +1,7 @@
 {
   "name": "hermes-sunset-win",
   "productName": "Hermes Sunset",
-  "version": "1.1.0",
+  "version": "1.1.1",
   "description": "Standalone Windows desktop UI for Hermes Agent with a pixel-art twilight sunset meadow theme.",
   "main": "electron/main.cjs",
   "author": "Yuki",

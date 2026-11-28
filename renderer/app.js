@@ -29,7 +29,7 @@ const PROVIDER_PRESETS = {
   },
   freellmapi: {
     label: 'FreeLLMAPI',
-    baseUrl: 'http://localhost:3001/v1',
+    baseUrl: 'http://127.0.0.1:31415/v1',
     model: 'auto',
   },
   ollama: {

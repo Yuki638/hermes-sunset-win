@@ -1,7 +1,7 @@
-// Native Windows Computer Use & Local Agent Tools for Hermes Sunset
-// Uses Electron desktopCapturer/screen + PowerShell/.NET Win32 APIs (zero native npm deps).
-const { desktopCapturer, screen, shell } = require('electron');
-const { execFile } = require('child_process');
+// Native Windows Computer Use, Headless Browser, Memory, Skills & Local Agent Tools
+// Uses Electron desktopCapturer/screen/BrowserWindow/clipboard + PowerShell/.NET Win32 APIs (zero native npm deps).
+const { app, BrowserWindow, clipboard, desktopCapturer, screen, shell } = require('electron');
+const { execFile, spawn } = require('child_process');
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
@@ -10,7 +10,6 @@ const IS_WIN = process.platform === 'win32';
 const MAX_OUTPUT_CHARS = 12000;
 const DEFAULT_SHOT_MAX_WIDTH = 1280;
 
-// Track last screenshot scale so model clicks on resized screenshot map to real screen pixels
 let lastCaptureMeta = {
   screenWidth: 1920,
   screenHeight: 1080,
@@ -19,6 +18,15 @@ let lastCaptureMeta = {
   scaleX: 1.5,
   scaleY: 1.5,
 };
+
+let hiddenBrowserWin = null;
+
+function destroyHiddenBrowser() {
+  if (hiddenBrowserWin && !hiddenBrowserWin.isDestroyed()) {
+    hiddenBrowserWin.destroy();
+  }
+  hiddenBrowserWin = null;
+}
 
 function truncate(str, limit = MAX_OUTPUT_CHARS) {
   const s = String(str || '');
@@ -65,7 +73,32 @@ function runPowerShell(script, opts = {}) {
 }
 
 // ============================================================================
-// SCREEN CAPTURE (via Electron desktopCapturer — works cleanly on Windows 10/11)
+// OPEN TERMINAL IN WORKING DIRECTORY (Windows Terminal / PowerShell)
+// ============================================================================
+function openTerminal(workDir) {
+  const cwd = workDir && fs.existsSync(workDir) ? workDir : os.homedir();
+  if (IS_WIN) {
+    try {
+      const child = spawn('wt.exe', ['-d', cwd], { detached: true, stdio: 'ignore', windowsHide: false });
+      child.on('error', () => {
+        const ps = spawn('powershell.exe', ['-NoExit', '-Command', `Set-Location -LiteralPath '${cwd.replace(/'/g, "''")}'`], {
+          detached: true,
+          stdio: 'ignore',
+        });
+        ps.unref();
+      });
+      child.unref();
+      return { ok: true, cwd };
+    } catch {
+      return { ok: false, error: 'Could not launch terminal' };
+    }
+  }
+  shell.openPath(cwd);
+  return { ok: true, cwd };
+}
+
+// ============================================================================
+// SCREEN CAPTURE (via Electron desktopCapturer)
 // ============================================================================
 async function captureScreen({ hideWindow = null, maxWidth = DEFAULT_SHOT_MAX_WIDTH } = {}) {
   const display = screen.getPrimaryDisplay();
@@ -129,6 +162,71 @@ async function captureScreen({ hideWindow = null, maxWidth = DEFAULT_SHOT_MAX_WI
     if (wasVisible && hideWindow && !hideWindow.isDestroyed()) {
       hideWindow.setOpacity(1);
     }
+  }
+}
+
+// ============================================================================
+// HEADLESS CHROMIUM BROWSER AUTOMATION (Electron BrowserWindow)
+// ============================================================================
+async function browserBrowse({ url = '', js = '', scroll_y = 0, screenshot = false, wait_ms = 1200 } = {}) {
+  try {
+    if (!hiddenBrowserWin || hiddenBrowserWin.isDestroyed()) {
+      hiddenBrowserWin = new BrowserWindow({
+        width: 1280,
+        height: 820,
+        show: false,
+        webPreferences: {
+          contextIsolation: true,
+          nodeIntegration: false,
+          sandbox: true,
+        },
+      });
+    }
+
+    const wc = hiddenBrowserWin.webContents;
+    if (url) {
+      if (!/^https?:\/\//i.test(url)) return { ok: false, error: 'URL must start with http:// or https://' };
+      await Promise.race([
+        wc.loadURL(url, { userAgent: 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/134.0.0.0 Safari/537.36' }),
+        new Promise((r) => setTimeout(r, 15000)),
+      ]);
+      const delay = Math.min(Math.max(200, Number(wait_ms) || 1200), 6000);
+      await new Promise((r) => setTimeout(r, delay));
+    }
+
+    if (Number(scroll_y)) {
+      await wc.executeJavaScript(`window.scrollBy(0, ${Number(scroll_y)});`).catch(() => {});
+      await new Promise((r) => setTimeout(r, 350));
+    }
+
+    let jsResult = null;
+    if (js) {
+      jsResult = await wc.executeJavaScript(`(async () => { ${js} })()`).catch((e) => `JS Error: ${e.message}`);
+    }
+
+    const pageInfo = await wc.executeJavaScript(`(() => ({
+      title: document.title || '',
+      url: location.href,
+      text: (document.body?.innerText || '').replace(/\\s+/g, ' ').trim().slice(0, 10000)
+    }))()`).catch(() => ({ title: '', url: url || '', text: '' }));
+
+    let dataUrl = '';
+    if (screenshot) {
+      const img = await wc.capturePage();
+      const jpg = img.toJPEG(80);
+      dataUrl = `data:image/jpeg;base64,${jpg.toString('base64')}`;
+    }
+
+    return {
+      ok: true,
+      title: pageInfo.title,
+      url: pageInfo.url,
+      text: truncate(pageInfo.text, 9000),
+      jsResult: jsResult !== null && jsResult !== undefined ? truncate(typeof jsResult === 'string' ? jsResult : JSON.stringify(jsResult), 4000) : undefined,
+      dataUrl: dataUrl || undefined,
+    };
+  } catch (err) {
+    return { ok: false, error: String(err.message || err) };
   }
 }
 
@@ -240,9 +338,7 @@ function mapCoordinates(x, y, coordSpace = 'screenshot') {
   const nx = Number(x);
   const ny = Number(y);
   if (Number.isNaN(nx) || Number.isNaN(ny)) return { x: 0, y: 0 };
-  if (coordSpace === 'screen') {
-    return { x: Math.round(nx), y: Math.round(ny) };
-  }
+  if (coordSpace === 'screen') return { x: Math.round(nx), y: Math.round(ny) };
   return {
     x: Math.round(nx * (lastCaptureMeta.scaleX || 1)),
     y: Math.round(ny * (lastCaptureMeta.scaleY || 1)),
@@ -313,25 +409,11 @@ async function keyboardType({ text = '', hotkey = '', press_enter = false } = {}
   if (!IS_WIN) return { ok: false, error: 'Keyboard input is only available on Windows.' };
   let sendSpec = '';
   if (hotkey) {
-    // Convert readable combos like "ctrl+c", "alt+tab", "enter", "esc" to SendKeys format
     const map = {
-      enter: '{ENTER}',
-      return: '{ENTER}',
-      tab: '{TAB}',
-      esc: '{ESC}',
-      escape: '{ESC}',
-      backspace: '{BACKSPACE}',
-      delete: '{DELETE}',
-      del: '{DELETE}',
-      up: '{UP}',
-      down: '{DOWN}',
-      left: '{LEFT}',
-      right: '{RIGHT}',
-      home: '{HOME}',
-      end: '{END}',
-      pgup: '{PGUP}',
-      pgdn: '{PGDN}',
-      space: ' ',
+      enter: '{ENTER}', return: '{ENTER}', tab: '{TAB}', esc: '{ESC}', escape: '{ESC}',
+      backspace: '{BACKSPACE}', delete: '{DELETE}', del: '{DELETE}',
+      up: '{UP}', down: '{DOWN}', left: '{LEFT}', right: '{RIGHT}',
+      home: '{HOME}', end: '{END}', pgup: '{PGUP}', pgdn: '{PGDN}', space: ' ',
     };
     const parts = String(hotkey).toLowerCase().split('+').map((p) => p.trim()).filter(Boolean);
     let prefix = '';
@@ -361,7 +443,7 @@ Write-Output "Sent keyboard input"
 }
 
 // ============================================================================
-// LOCAL FILESYSTEM, SHELL & WEB TOOLS
+// LOCAL FILESYSTEM, SEARCH, EDIT, CLIPBOARD & WEB TOOLS
 // ============================================================================
 function resolveTargetPath(targetPath, workDir) {
   if (!targetPath) return workDir || os.homedir();
@@ -384,7 +466,6 @@ async function readLocalFile({ file_path, offset = 0, max_bytes = 24000, hex = f
     fs.closeSync(fd);
     const slice = buf.subarray(0, bytesRead);
 
-    // Detect binary automatically or honor explicit hex flag
     const looksBinary = hex || slice.includes(0);
     if (looksBinary) {
       const hexBytes = slice.subarray(0, Math.min(bytesRead, 2048));
@@ -395,26 +476,10 @@ async function readLocalFile({ file_path, offset = 0, max_bytes = 24000, hex = f
         const asciiPart = Array.from(chunk).map((b) => (b >= 32 && b < 127 ? String.fromCharCode(b) : '.')).join('');
         lines.push(`${(start + i).toString(16).padStart(8, '0')}  ${hexPart}  |${asciiPart}|`);
       }
-      return {
-        ok: true,
-        path: full,
-        size: stat.size,
-        binary: true,
-        offset: start,
-        bytesShown: hexBytes.length,
-        content: lines.join('\n'),
-      };
+      return { ok: true, path: full, size: stat.size, binary: true, offset: start, bytesShown: hexBytes.length, content: lines.join('\n') };
     }
 
-    return {
-      ok: true,
-      path: full,
-      size: stat.size,
-      binary: false,
-      offset: start,
-      bytesRead,
-      content: truncate(slice.toString('utf8')),
-    };
+    return { ok: true, path: full, size: stat.size, binary: false, offset: start, bytesRead, content: truncate(slice.toString('utf8')) };
   } catch (err) {
     return { ok: false, error: String(err.message || err) };
   }
@@ -424,12 +489,24 @@ async function writeLocalFile({ file_path, content = '', append = false } = {}, 
   try {
     const full = resolveTargetPath(file_path, workDir);
     fs.mkdirSync(path.dirname(full), { recursive: true });
-    if (append) {
-      fs.appendFileSync(full, String(content), 'utf8');
-    } else {
-      fs.writeFileSync(full, String(content), 'utf8');
-    }
+    if (append) fs.appendFileSync(full, String(content), 'utf8');
+    else fs.writeFileSync(full, String(content), 'utf8');
     return { ok: true, path: full, bytes: Buffer.byteLength(String(content), 'utf8') };
+  } catch (err) {
+    return { ok: false, error: String(err.message || err) };
+  }
+}
+
+async function editLocalFile({ file_path, target = '', replacement = '', replace_all = false } = {}, workDir) {
+  try {
+    const full = resolveTargetPath(file_path, workDir);
+    if (!fs.existsSync(full)) return { ok: false, error: `File not found: ${full}` };
+    if (!target) return { ok: false, error: 'Missing target text to replace' };
+    const content = fs.readFileSync(full, 'utf8');
+    if (!content.includes(target)) return { ok: false, error: 'Target text not found in file' };
+    const updated = replace_all ? content.split(target).join(replacement) : content.replace(target, replacement);
+    fs.writeFileSync(full, updated, 'utf8');
+    return { ok: true, path: full, message: 'File updated' };
   } catch (err) {
     return { ok: false, error: String(err.message || err) };
   }
@@ -442,13 +519,62 @@ async function listDirectory({ dir_path = '.' } = {}, workDir) {
     const entries = fs.readdirSync(full, { withFileTypes: true }).slice(0, 150).map((d) => {
       let size = 0;
       if (d.isFile()) {
-        try {
-          size = fs.statSync(path.join(full, d.name)).size;
-        } catch {}
+        try { size = fs.statSync(path.join(full, d.name)).size; } catch {}
       }
       return { name: d.name, type: d.isDirectory() ? 'dir' : 'file', size };
     });
     return { ok: true, path: full, count: entries.length, entries };
+  } catch (err) {
+    return { ok: false, error: String(err.message || err) };
+  }
+}
+
+async function searchFiles({ dir_path = '.', query = '', filename_pattern = '' } = {}, workDir) {
+  try {
+    const root = resolveTargetPath(dir_path, workDir);
+    if (!fs.existsSync(root)) return { ok: false, error: `Directory not found: ${root}` };
+    const skipDirs = new Set(['node_modules', '.git', 'dist', 'build', '__pycache__', '.venv', 'venv', 'target']);
+    const matches = [];
+    const qLower = String(query || '').toLowerCase();
+    const fnLower = String(filename_pattern || '').toLowerCase();
+    let visited = 0;
+
+    function walk(dir, depth = 0) {
+      if (depth > 7 || matches.length >= 60 || visited > 2500) return;
+      let entries;
+      try { entries = fs.readdirSync(dir, { withFileTypes: true }); } catch { return; }
+      for (const d of entries) {
+        if (matches.length >= 60 || visited > 2500) return;
+        const full = path.join(dir, d.name);
+        if (d.isDirectory()) {
+          if (!skipDirs.has(d.name)) walk(full, depth + 1);
+          continue;
+        }
+        visited++;
+        const rel = path.relative(root, full);
+        if (fnLower && !d.name.toLowerCase().includes(fnLower)) continue;
+        if (!qLower) {
+          matches.push({ file: rel });
+          continue;
+        }
+        try {
+          const stat = fs.statSync(full);
+          if (stat.size > 512 * 1024) continue;
+          const buf = fs.readFileSync(full);
+          if (buf.includes(0)) continue;
+          const lines = buf.toString('utf8').split(/\r?\n/);
+          for (let i = 0; i < lines.length; i++) {
+            if (lines[i].toLowerCase().includes(qLower)) {
+              matches.push({ file: rel, line: i + 1, text: lines[i].trim().slice(0, 180) });
+              if (matches.length >= 60) break;
+            }
+          }
+        } catch {}
+      }
+    }
+
+    walk(root, 0);
+    return { ok: true, root, count: matches.length, matches };
   } catch (err) {
     return { ok: false, error: String(err.message || err) };
   }
@@ -465,9 +591,7 @@ async function openAppOrTarget({ target = '', args = '' } = {}, workDir) {
     if (IS_WIN) {
       const safeT = t.replace(/'/g, "''");
       const safeA = String(args || '').replace(/'/g, "''");
-      const ps = safeA
-        ? `Start-Process -FilePath '${safeT}' -ArgumentList '${safeA}'`
-        : `Start-Process -FilePath '${safeT}'`;
+      const ps = safeA ? `Start-Process -FilePath '${safeT}' -ArgumentList '${safeA}'` : `Start-Process -FilePath '${safeT}'`;
       const r = await runPowerShell(ps, { cwd: workDir, timeout: 10000 });
       return r.ok ? { ok: true, message: `Launched: ${t}` } : { ok: false, error: r.stderr || 'Failed to launch' };
     }
@@ -482,7 +606,7 @@ async function webFetch({ url = '' } = {}) {
   try {
     if (!/^https?:\/\//i.test(url)) return { ok: false, error: 'URL must start with http:// or https://' };
     const res = await fetch(url, {
-      headers: { 'User-Agent': 'HermesSunset/1.2 (Windows Desktop Agent)' },
+      headers: { 'User-Agent': 'HermesSunset/1.3 (Windows Desktop Agent)' },
       signal: AbortSignal.timeout(15000),
     });
     const raw = await res.text();
@@ -503,6 +627,161 @@ async function webFetch({ url = '' } = {}) {
 }
 
 // ============================================================================
+// PERSISTENT CROSS-SESSION MEMORY (userData/memories.json)
+// ============================================================================
+function memoryFilePath() {
+  return path.join(app.getPath('userData'), 'memories.json');
+}
+
+function listMemories() {
+  try {
+    const f = memoryFilePath();
+    if (!fs.existsSync(f)) return [];
+    const data = JSON.parse(fs.readFileSync(f, 'utf8'));
+    return Array.isArray(data) ? data : [];
+  } catch {
+    return [];
+  }
+}
+
+function saveMemory({ key = '', value = '' } = {}) {
+  const k = String(key || '').trim();
+  const v = String(value || '').trim();
+  if (!k || !v) return { ok: false, error: 'Both key and value are required' };
+  const list = listMemories();
+  const idx = list.findIndex((m) => m.key.toLowerCase() === k.toLowerCase());
+  const item = { key: k, value: v, updatedAt: Date.now() };
+  if (idx >= 0) list[idx] = item;
+  else list.unshift(item);
+  fs.writeFileSync(memoryFilePath(), JSON.stringify(list, null, 2), 'utf8');
+  return { ok: true, memory: item, count: list.length };
+}
+
+function deleteMemory({ key = '' } = {}) {
+  const k = String(key || '').trim().toLowerCase();
+  const list = listMemories();
+  const next = list.filter((m) => m.key.toLowerCase() !== k);
+  fs.writeFileSync(memoryFilePath(), JSON.stringify(next, null, 2), 'utf8');
+  return { ok: true, deleted: list.length - next.length, count: next.length };
+}
+
+// ============================================================================
+// REAL SKILL.MD INSTALLER & PERSISTENCE (userData/skills/)
+// ============================================================================
+function skillsDirPath() {
+  const dir = path.join(app.getPath('userData'), 'skills');
+  fs.mkdirSync(dir, { recursive: true });
+  return dir;
+}
+
+function parseSkillMarkdown(raw, fallbackName = 'custom-skill') {
+  const text = String(raw || '').trim();
+  let name = fallbackName;
+  let description = 'Installed custom SKILL.md';
+  let body = text;
+
+  const fmMatch = text.match(/^---\r?\n([\s\S]*?)\r?\n---\r?\n?([\s\S]*)$/);
+  if (fmMatch) {
+    const fm = fmMatch[1];
+    body = fmMatch[2].trim();
+    const nM = fm.match(/^name:\s*["']?(.+?)["']?\s*$/m);
+    const dM = fm.match(/^description:\s*["']?(.+?)["']?\s*$/m);
+    if (nM) name = nM[1].trim();
+    if (dM) description = dM[1].trim();
+  } else {
+    const h1 = text.match(/^#\s+(.+)$/m);
+    if (h1) name = h1[1].trim();
+  }
+
+  const slug = name.toLowerCase().replace(/[^a-z0-9-_]+/g, '-').replace(/^-|-$/g, '') || `skill-${Date.now()}`;
+  return { id: `custom:${slug}`, slug, name, description, prompt: body, raw: text };
+}
+
+function listInstalledSkills() {
+  const dir = skillsDirPath();
+  const out = [];
+  try {
+    for (const f of fs.readdirSync(dir)) {
+      if (!f.endsWith('.json')) continue;
+      try {
+        const parsed = JSON.parse(fs.readFileSync(path.join(dir, f), 'utf8'));
+        if (parsed && parsed.id && parsed.name) out.push(parsed);
+      } catch {}
+    }
+  } catch {}
+  return out.sort((a, b) => (b.installedAt || 0) - (a.installedAt || 0));
+}
+
+async function installSkill({ source = '' } = {}, workDir) {
+  const src = String(source || '').trim();
+  if (!src) return { ok: false, error: 'Provide a local SKILL.md path or an http(s):// URL' };
+  try {
+    let raw = '';
+    let fallbackName = 'custom-skill';
+    if (/^https?:\/\//i.test(src)) {
+      const res = await fetch(src, { signal: AbortSignal.timeout(15000) });
+      if (!res.ok) return { ok: false, error: `HTTP ${res.status} fetching ${src}` };
+      raw = await res.text();
+      fallbackName = path.basename(new URL(src).pathname, '.md') || 'web-skill';
+    } else {
+      let full = resolveTargetPath(src, workDir);
+      if (fs.existsSync(full) && fs.statSync(full).isDirectory()) {
+        full = path.join(full, 'SKILL.md');
+      }
+      if (!fs.existsSync(full)) return { ok: false, error: `SKILL.md not found at ${full}` };
+      raw = fs.readFileSync(full, 'utf8');
+      fallbackName = path.basename(path.dirname(full)) || path.basename(full, '.md');
+    }
+
+    const parsed = parseSkillMarkdown(raw, fallbackName);
+    const record = {
+      ...parsed,
+      source: src,
+      enabled: true,
+      installedAt: Date.now(),
+    };
+    const file = path.join(skillsDirPath(), `${parsed.slug}.json`);
+    fs.writeFileSync(file, JSON.stringify(record, null, 2), 'utf8');
+    return { ok: true, skill: record };
+  } catch (err) {
+    return { ok: false, error: String(err.message || err) };
+  }
+}
+
+function toggleInstalledSkill(id, enabled) {
+  const dir = skillsDirPath();
+  for (const f of fs.readdirSync(dir)) {
+    if (!f.endsWith('.json')) continue;
+    const fp = path.join(dir, f);
+    try {
+      const rec = JSON.parse(fs.readFileSync(fp, 'utf8'));
+      if (rec.id === id) {
+        rec.enabled = Boolean(enabled);
+        fs.writeFileSync(fp, JSON.stringify(rec, null, 2), 'utf8');
+        return { ok: true, skill: rec };
+      }
+    } catch {}
+  }
+  return { ok: false, error: 'Skill not found' };
+}
+
+function deleteInstalledSkill(id) {
+  const dir = skillsDirPath();
+  for (const f of fs.readdirSync(dir)) {
+    if (!f.endsWith('.json')) continue;
+    const fp = path.join(dir, f);
+    try {
+      const rec = JSON.parse(fs.readFileSync(fp, 'utf8'));
+      if (rec.id === id || rec.slug === id) {
+        fs.unlinkSync(fp);
+        return { ok: true };
+      }
+    } catch {}
+  }
+  return { ok: false, error: 'Skill not found' };
+}
+
+// ============================================================================
 // DIAGNOSTICS (CUA Doctor)
 // ============================================================================
 async function runDoctor(workDir) {
@@ -515,6 +794,7 @@ async function runDoctor(workDir) {
   lines.push(`Platform: ${process.platform} (${os.release()})`);
   lines.push(`Primary Display: ${display.size.width}x${display.size.height} @ ${display.scaleFactor}x`);
   lines.push(`Working Directory: ${workDir || os.homedir()}`);
+  lines.push(`Installed Skills: ${listInstalledSkills().length}  |  Saved Memories: ${listMemories().length}`);
 
   try {
     const sources = await desktopCapturer.getSources({ types: ['screen'], thumbnailSize: { width: 320, height: 180 } });
@@ -523,6 +803,8 @@ async function runDoctor(workDir) {
   } catch (err) {
     lines.push(`❌ screen_capture: ${err.message}`);
   }
+
+  lines.push('✅ headless_browser: Built-in Electron Chromium ready (browser_browse)');
 
   if (IS_WIN) {
     const r = await runPowerShell('$PSVersionTable.PSVersion.ToString()', { timeout: 8000 });
@@ -557,7 +839,7 @@ const TOOL_DEFINITIONS = [
     type: 'function',
     function: {
       name: 'computer_screenshot',
-      description: 'Capture a screenshot of the user desktop screen so you can see open apps, windows, errors, or UI elements.',
+      description: 'Capture a screenshot of the user Windows desktop screen so you can see open apps, windows, errors, or UI elements.',
       parameters: {
         type: 'object',
         properties: {
@@ -592,13 +874,13 @@ const TOOL_DEFINITIONS = [
     type: 'function',
     function: {
       name: 'computer_click',
-      description: 'Move the mouse cursor and click on the Windows desktop. Coordinates are relative to the last screenshot image dimensions.',
+      description: 'Move the mouse cursor and click on the Windows desktop. Coordinates are relative to the last screenshot dimensions.',
       parameters: {
         type: 'object',
         properties: {
-          x: { type: 'number', description: 'X coordinate on the screenshot.' },
-          y: { type: 'number', description: 'Y coordinate on the screenshot.' },
-          button: { type: 'string', enum: ['left', 'right', 'double', 'middle'], description: 'Mouse button (default left).' },
+          x: { type: 'number' },
+          y: { type: 'number' },
+          button: { type: 'string', enum: ['left', 'right', 'double', 'middle'] },
         },
         required: ['x', 'y'],
       },
@@ -611,11 +893,7 @@ const TOOL_DEFINITIONS = [
       description: 'Scroll the mouse wheel at (x, y). Positive delta scrolls up, negative scrolls down.',
       parameters: {
         type: 'object',
-        properties: {
-          x: { type: 'number' },
-          y: { type: 'number' },
-          delta: { type: 'number', description: 'Wheel notches (e.g. -3 to scroll down, 3 to scroll up).' },
-        },
+        properties: { x: { type: 'number' }, y: { type: 'number' }, delta: { type: 'number' } },
         required: ['x', 'y', 'delta'],
       },
     },
@@ -624,13 +902,13 @@ const TOOL_DEFINITIONS = [
     type: 'function',
     function: {
       name: 'computer_type',
-      description: 'Type text or send a keyboard shortcut (e.g. hotkey="ctrl+c", "alt+tab", "enter") to the active Windows application.',
+      description: 'Type text or send a keyboard shortcut (e.g. hotkey="ctrl+c", "alt+tab", "enter") to the active Windows app.',
       parameters: {
         type: 'object',
         properties: {
-          text: { type: 'string', description: 'Plain text to type.' },
-          hotkey: { type: 'string', description: 'Optional key combo like "ctrl+s", "alt+f4", "enter", "esc".' },
-          press_enter: { type: 'boolean', description: 'Press Enter after typing text.' },
+          text: { type: 'string' },
+          hotkey: { type: 'string' },
+          press_enter: { type: 'boolean' },
         },
       },
     },
@@ -642,10 +920,7 @@ const TOOL_DEFINITIONS = [
       description: 'Launch a Windows application, file, folder, or URL (e.g. "notepad", "blender", "https://example.com").',
       parameters: {
         type: 'object',
-        properties: {
-          target: { type: 'string', description: 'Executable name, file path, or URL.' },
-          args: { type: 'string', description: 'Optional command-line arguments.' },
-        },
+        properties: { target: { type: 'string' }, args: { type: 'string' } },
         required: ['target'],
       },
     },
@@ -653,13 +928,29 @@ const TOOL_DEFINITIONS = [
   {
     type: 'function',
     function: {
-      name: 'run_powershell',
-      description: 'Run a PowerShell command on the user Windows PC in the current working directory. Can inspect files, run Python/Blender/Node scripts, check CPU/RAM/GPU, etc.',
+      name: 'browser_browse',
+      description: 'Open a URL in a real headless Chromium browser, render JavaScript, optionally scroll or run JS, read visible page text, and optionally capture a webpage screenshot.',
       parameters: {
         type: 'object',
         properties: {
-          command: { type: 'string', description: 'PowerShell command or script to execute.' },
-          timeout_ms: { type: 'number', description: 'Timeout in milliseconds (default 30000, max 120000).' },
+          url: { type: 'string', description: 'URL to open (omit to operate on current page).' },
+          js: { type: 'string', description: 'Optional JavaScript body to execute and return.' },
+          scroll_y: { type: 'number', description: 'Optional vertical pixels to scroll.' },
+          screenshot: { type: 'boolean', description: 'Capture a screenshot of the rendered webpage (default false).' },
+        },
+      },
+    },
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'run_powershell',
+      description: 'Run a PowerShell command on the user Windows PC in the current working directory.',
+      parameters: {
+        type: 'object',
+        properties: {
+          command: { type: 'string' },
+          timeout_ms: { type: 'number' },
         },
         required: ['command'],
       },
@@ -669,14 +960,14 @@ const TOOL_DEFINITIONS = [
     type: 'function',
     function: {
       name: 'read_file',
-      description: 'Read a local file on the user PC. Automatically returns a hex dump preview if the file is binary (like .cb, .exe, .bin).',
+      description: 'Read a local file on the user PC. Automatically returns a hex dump preview if the file is binary.',
       parameters: {
         type: 'object',
         properties: {
-          file_path: { type: 'string', description: 'Absolute path or path relative to working directory.' },
-          offset: { type: 'number', description: 'Byte offset to start reading from (default 0).' },
-          max_bytes: { type: 'number', description: 'Max bytes to read (default 24000).' },
-          hex: { type: 'boolean', description: 'Force hex dump output for binary inspection.' },
+          file_path: { type: 'string' },
+          offset: { type: 'number' },
+          max_bytes: { type: 'number' },
+          hex: { type: 'boolean' },
         },
         required: ['file_path'],
       },
@@ -686,15 +977,32 @@ const TOOL_DEFINITIONS = [
     type: 'function',
     function: {
       name: 'write_file',
-      description: 'Create or update a local file on the user PC.',
+      description: 'Create or overwrite a local file on the user PC.',
       parameters: {
         type: 'object',
         properties: {
-          file_path: { type: 'string', description: 'Absolute path or path relative to working directory.' },
-          content: { type: 'string', description: 'File contents to write.' },
-          append: { type: 'boolean', description: 'Append instead of overwriting (default false).' },
+          file_path: { type: 'string' },
+          content: { type: 'string' },
+          append: { type: 'boolean' },
         },
         required: ['file_path', 'content'],
+      },
+    },
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'edit_file',
+      description: 'Targeted find-and-replace edit inside an existing local text file.',
+      parameters: {
+        type: 'object',
+        properties: {
+          file_path: { type: 'string' },
+          target: { type: 'string', description: 'Exact text to replace.' },
+          replacement: { type: 'string', description: 'New replacement text.' },
+          replace_all: { type: 'boolean' },
+        },
+        required: ['file_path', 'target', 'replacement'],
       },
     },
   },
@@ -705,8 +1013,21 @@ const TOOL_DEFINITIONS = [
       description: 'List files and folders inside a local directory.',
       parameters: {
         type: 'object',
+        properties: { dir_path: { type: 'string' } },
+      },
+    },
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'search_files',
+      description: 'Recursively search for filenames or text content inside a directory.',
+      parameters: {
+        type: 'object',
         properties: {
-          dir_path: { type: 'string', description: 'Directory path (defaults to current working directory).' },
+          dir_path: { type: 'string' },
+          query: { type: 'string', description: 'Text substring to search inside files.' },
+          filename_pattern: { type: 'string', description: 'Substring to match filenames.' },
         },
       },
     },
@@ -714,13 +1035,75 @@ const TOOL_DEFINITIONS = [
   {
     type: 'function',
     function: {
-      name: 'web_fetch',
-      description: 'Fetch a web page over HTTP(S) and return its readable text content.',
+      name: 'clipboard_read',
+      description: 'Read the current text from the Windows clipboard.',
+      parameters: { type: 'object', properties: {} },
+    },
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'clipboard_write',
+      description: 'Write text to the Windows clipboard.',
       parameters: {
         type: 'object',
-        properties: {
-          url: { type: 'string', description: 'The http:// or https:// URL to fetch.' },
-        },
+        properties: { text: { type: 'string' } },
+        required: ['text'],
+      },
+    },
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'memory_save',
+      description: 'Save a durable fact, user preference, or project note to persistent cross-session memory.',
+      parameters: {
+        type: 'object',
+        properties: { key: { type: 'string' }, value: { type: 'string' } },
+        required: ['key', 'value'],
+      },
+    },
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'memory_list',
+      description: 'List all saved cross-session memories.',
+      parameters: { type: 'object', properties: {} },
+    },
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'memory_delete',
+      description: 'Delete a saved memory by key.',
+      parameters: {
+        type: 'object',
+        properties: { key: { type: 'string' } },
+        required: ['key'],
+      },
+    },
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'install_skill',
+      description: 'Install a SKILL.md from a local file path, folder, or https:// URL so it persists in Hermes Skills.',
+      parameters: {
+        type: 'object',
+        properties: { source: { type: 'string', description: 'Local path to SKILL.md (or folder) or raw HTTP(S) URL.' } },
+        required: ['source'],
+      },
+    },
+  },
+  {
+    type: 'function',
+    function: {
+      name: 'web_fetch',
+      description: 'Quickly fetch a web page over HTTP(S) and return plain readable text.',
+      parameters: {
+        type: 'object',
+        properties: { url: { type: 'string' } },
         required: ['url'],
       },
     },
@@ -743,6 +1126,8 @@ async function executeTool(name, args = {}, { workDir = os.homedir(), mainWindow
       return keyboardType(args);
     case 'computer_open_app':
       return openAppOrTarget(args, workDir);
+    case 'browser_browse':
+      return browserBrowse(args);
     case 'run_powershell': {
       const timeout = Math.min(Math.max(3000, Number(args.timeout_ms) || 30000), 120000);
       return runPowerShell(String(args.command || ''), { cwd: workDir, timeout });
@@ -751,8 +1136,25 @@ async function executeTool(name, args = {}, { workDir = os.homedir(), mainWindow
       return readLocalFile(args, workDir);
     case 'write_file':
       return writeLocalFile(args, workDir);
+    case 'edit_file':
+      return editLocalFile(args, workDir);
     case 'list_directory':
       return listDirectory(args, workDir);
+    case 'search_files':
+      return searchFiles(args, workDir);
+    case 'clipboard_read':
+      return { ok: true, text: truncate(clipboard.readText(), 8000) };
+    case 'clipboard_write':
+      clipboard.writeText(String(args.text || ''));
+      return { ok: true, message: 'Copied to clipboard' };
+    case 'memory_save':
+      return saveMemory(args);
+    case 'memory_list':
+      return { ok: true, memories: listMemories() };
+    case 'memory_delete':
+      return deleteMemory(args);
+    case 'install_skill':
+      return installSkill(args, workDir);
     case 'web_fetch':
       return webFetch(args);
     default:
@@ -766,4 +1168,13 @@ module.exports = {
   captureScreen,
   listWindows,
   runDoctor,
+  openTerminal,
+  destroyHiddenBrowser,
+  listMemories,
+  saveMemory,
+  deleteMemory,
+  listInstalledSkills,
+  installSkill,
+  toggleInstalledSkill,
+  deleteInstalledSkill,
 };

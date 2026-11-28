@@ -30,6 +30,7 @@ contextBridge.exposeInMainWorld('hermesTools', {
   doctor: (workDir) => ipcRenderer.invoke('cua:doctor', workDir),
   captureScreen: (opts) => ipcRenderer.invoke('cua:capture', opts || {}),
   listWindows: () => ipcRenderer.invoke('cua:windows'),
+  openTerminal: (workDir) => ipcRenderer.invoke('cua:open-terminal', workDir),
   defaultWorkDir: () => ipcRenderer.invoke('fs:default-workdir'),
   pickFolder: (currentPath) => ipcRenderer.invoke('fs:pick-folder', currentPath),
   pickAttachments: () => ipcRenderer.invoke('fs:pick-attachments'),
@@ -41,4 +42,18 @@ contextBridge.exposeInMainWorld('hermesTools', {
 contextBridge.exposeInMainWorld('hermesStore', {
   loadSessions: () => ipcRenderer.invoke('store:load-sessions'),
   saveSessions: (sessions) => ipcRenderer.invoke('store:save-sessions', sessions),
+});
+
+contextBridge.exposeInMainWorld('hermesMemory', {
+  list: () => ipcRenderer.invoke('memory:list'),
+  save: (key, value) => ipcRenderer.invoke('memory:save', { key, value }),
+  delete: (key) => ipcRenderer.invoke('memory:delete', key),
+});
+
+contextBridge.exposeInMainWorld('hermesSkills', {
+  list: () => ipcRenderer.invoke('skills:list'),
+  install: (source, workDir) => ipcRenderer.invoke('skills:install', { source, workDir }),
+  pickAndInstall: (workDir) => ipcRenderer.invoke('skills:pick-install', workDir),
+  toggle: (id, enabled) => ipcRenderer.invoke('skills:toggle', { id, enabled }),
+  delete: (id) => ipcRenderer.invoke('skills:delete', id),
 });

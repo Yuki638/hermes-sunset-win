@@ -78,6 +78,26 @@ ipcMain.handle('cua:capture', (_event, opts = {}) =>
   cuaTools.captureScreen({ hideWindow: opts.hideApp !== false ? mainWindow : null })
 );
 ipcMain.handle('cua:windows', () => cuaTools.listWindows());
+ipcMain.handle('cua:open-terminal', (_event, workDir) => cuaTools.openTerminal(workDir || os.homedir()));
+
+// --- Persistent Memory & SKILL.md Installer ---
+ipcMain.handle('memory:list', () => cuaTools.listMemories());
+ipcMain.handle('memory:save', (_event, payload) => cuaTools.saveMemory(payload));
+ipcMain.handle('memory:delete', (_event, key) => cuaTools.deleteMemory({ key }));
+
+ipcMain.handle('skills:list', () => cuaTools.listInstalledSkills());
+ipcMain.handle('skills:install', (_event, { source, workDir }) => cuaTools.installSkill({ source }, workDir || os.homedir()));
+ipcMain.handle('skills:toggle', (_event, { id, enabled }) => cuaTools.toggleInstalledSkill(id, enabled));
+ipcMain.handle('skills:delete', (_event, id) => cuaTools.deleteInstalledSkill(id));
+ipcMain.handle('skills:pick-install', async (_event, workDir) => {
+  const res = await dialog.showOpenDialog(mainWindow, {
+    title: 'Select SKILL.md File',
+    properties: ['openFile'],
+    filters: [{ name: 'Skill Markdown', extensions: ['md', 'txt'] }],
+  });
+  if (res.canceled || !res.filePaths.length) return { ok: false, canceled: true };
+  return cuaTools.installSkill({ source: res.filePaths[0] }, workDir || os.homedir());
+});
 
 // --- File / Folder Pickers & Shell ---
 ipcMain.handle('fs:default-workdir', () => os.homedir());
@@ -220,6 +240,10 @@ app.whenReady().then(() => {
   app.on('activate', () => {
     if (BrowserWindow.getAllWindows().length === 0) createWindow();
   });
+});
+
+app.on('before-quit', () => {
+  cuaTools.destroyHiddenBrowser();
 });
 
 app.on('window-all-closed', () => {

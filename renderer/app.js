@@ -1,7 +1,9 @@
 /* ==========================================================================
-   HERMES SUNSET — WINDOWS EDITION (renderer/app.js)
-   Multi-backend streaming chat, Windows Computer Use agent loop,
-   live model selector, multimodal vision images, FreeLLMAPI one-click router
+   HERMES SUNSET — WINDOWS EDITION v1.3.0 (renderer/app.js)
+   Parallel multi-session streaming chat, Windows Computer Use & headless
+   Chromium browser loop, live searchable model picker, reasoning/thinking
+   drawer, SKILL.md installer, persistent memory, universal attachments,
+   slash commands, and one-click FreeLLMAPI router.
    ========================================================================== */
 
 const STORAGE_SESSIONS = 'hermes_sunset_sessions_v1';
@@ -113,16 +115,19 @@ const DEFAULT_SETTINGS = {
 let settings = loadJSON(STORAGE_SETTINGS, DEFAULT_SETTINGS);
 let sessions = [];
 let activeSessionId = null;
-let abortController = null;
 let availableModels = [...ROUTING_STRATEGIES];
+let readyModelsCount = 0;
+let modelFilterQuery = '';
 let pendingImages = []; // [{ name, dataUrl, path? }]
 let pendingFiles = [];  // [{ name, path?, size, ext, binary?, truncated?, textContent? }]
 let cachedToolDefs = [];
+let installedSkills = [];
+let savedMemories = [];
 let lastPreviewShot = null;
 let apiKeyRevealed = false;
-let liveTimerInterval = null;
-let liveStartTime = 0;
-let liveStatusLabel = '';
+
+// Parallel multi-session execution state: sessionId -> { abortController, startedAt, statusLabel, model }
+const runningSessions = new Map();
 
 function loadJSON(key, fallback) {
   try {
@@ -156,12 +161,15 @@ function saveSessions() {
     window.hermesStore.saveSessions(sessions).catch(() => {});
   }
   try {
-    // Keep a lightweight backup in localStorage if it fits
     const lite = sessions.map((s) => ({
       ...s,
       messages: s.messages.map((m) => ({
         role: m.role,
         content: m.content,
+        reasoning: m.reasoning,
+        durationMs: m.durationMs,
+        tokens: m.tokens,
+        failed: m.failed,
         toolSteps: (m.toolSteps || []).map((t) => ({ ...t, imageDataUrl: undefined })),
       })),
     }));
@@ -193,6 +201,13 @@ function escapeHTML(str) {
     .replace(/"/g, '&quot;');
 }
 
+function formatBytes(bytes) {
+  const n = Number(bytes) || 0;
+  if (n < 1024) return `${n} B`;
+  if (n < 1024 * 1024) return `${(n / 1024).toFixed(1)} KB`;
+  return `${(n / (1024 * 1024)).toFixed(1)} MB`;
+}
+
 /* ==========================================================================
    WINDOW CONTROLS, ATMOSPHERE & FIREFLIES
    ========================================================================== */
@@ -201,6 +216,11 @@ function initWindowControls() {
   document.getElementById('btn-min')?.addEventListener('click', () => api?.minimize());
   document.getElementById('btn-max')?.addEventListener('click', () => api?.toggleMaximize());
   document.getElementById('btn-close')?.addEventListener('click', () => api?.close());
+
+  document.getElementById('btn-tb-terminal')?.addEventListener('click', () => {
+    window.hermesTools?.openTerminal(settings.workDir);
+    showToast('Opening terminal in working directory');
+  });
 
   document.getElementById('btn-tb-dashboard')?.addEventListener('click', () => {
     if (window.freellmapi?.openDashboard) window.freellmapi.openDashboard();
@@ -233,24 +253,32 @@ function applyAtmosphere() {
   const statusText = document.getElementById('status-text');
   const statusDot = document.getElementById('status-dot');
   const titleModel = document.getElementById('titlebar-model');
-  if (statusText) statusText.textContent = preset.label;
+  if (statusText) {
+    statusText.textContent =
+      settings.provider === 'freellmapi' && readyModelsCount > 0
+        ? `FreeLLMAPI · ${readyModelsCount} ready`
+        : preset.label;
+  }
   if (statusDot) {
     statusDot.className = `status-dot ${settings.provider === 'preview' ? 'warn' : 'ok'}`;
   }
   if (titleModel) titleModel.textContent = settings.model || preset.model;
 
   const skill = SKILLS.find((s) => s.id === settings.activeSkill);
+  const enabledCustom = installedSkills.filter((s) => s.enabled).length;
   const pill = document.getElementById('active-skill-pill');
   if (pill) {
-    if (skill && skill.id !== 'general') {
-      pill.textContent = `${skill.icon} ${skill.name}`;
+    const parts = [];
+    if (skill && skill.id !== 'general') parts.push(`${skill.icon} ${skill.name}`);
+    if (enabledCustom > 0) parts.push(`+${enabledCustom} SKILL.md`);
+    if (parts.length > 0) {
+      pill.textContent = parts.join(' · ');
       pill.hidden = false;
     } else {
       pill.hidden = true;
     }
   }
 
-  // Sync CUA & YOLO toggles across toolbar & CUA page
   const toggleCua = document.getElementById('toggle-cua');
   const cuaEnable = document.getElementById('cua-enable-tools');
   const cuaYolo = document.getElementById('cua-yolo-mode');
@@ -309,10 +337,7 @@ function initFireflies() {
     for (const f of flies) {
       f.x += f.vx + Math.sin(t * 0.8 + f.phase) * 0.16;
       f.y += f.vy;
-      if (f.y < -12) {
-        f.y = h + 12;
-        f.x = Math.random() * w;
-      }
+      if (f.y < -12) { f.y = h + 12; f.x = Math.random() * w; }
       if (f.x < -12) f.x = w + 12;
       if (f.x > w + 12) f.x = -12;
 
@@ -338,6 +363,7 @@ function switchView(viewName) {
   });
   if (viewName === 'api') refreshFreeLLMAPIView();
   if (viewName === 'cua') runCUADoctor(false);
+  if (viewName === 'skills') refreshSkillsAndMemory();
 }
 
 function initNavigation() {
@@ -364,15 +390,16 @@ function renderModelSelectors() {
     models.push(clean);
   };
 
-  if (settings.provider === 'freellmapi') {
-    ROUTING_STRATEGIES.forEach(add);
-  }
+  if (settings.provider === 'freellmapi') ROUTING_STRATEGIES.forEach(add);
   add(settings.model);
   availableModels.forEach(add);
 
+  const q = modelFilterQuery.trim().toLowerCase();
+  const filtered = q ? models.filter((m) => m.toLowerCase().includes(q) || m === settings.model) : models;
+
   if (select) {
     select.innerHTML = '';
-    for (const m of models) {
+    for (const m of filtered) {
       const opt = document.createElement('option');
       opt.value = m;
       opt.textContent = m;
@@ -417,6 +444,12 @@ function selectModel(modelId, notify = true) {
   if (!clean) return;
   settings.model = clean;
   saveSettings();
+  const s = getActiveSession();
+  if (s) {
+    s.model = clean;
+    saveSessions();
+    renderSessions(document.getElementById('session-search')?.value || '');
+  }
   const setModelInput = document.getElementById('set-model');
   if (setModelInput) setModelInput.value = clean;
   applyAtmosphere();
@@ -427,6 +460,8 @@ function selectModel(modelId, notify = true) {
 async function fetchAvailableModels(showFeedback = false) {
   if (settings.provider === 'preview' || !settings.baseUrl) {
     availableModels = ['hermes · twilight-preview'];
+    readyModelsCount = 0;
+    applyAtmosphere();
     renderModelSelectors();
     if (showFeedback) showToast('Preview Mode active — connect FreeLLMAPI or a provider to load models');
     return;
@@ -450,9 +485,11 @@ async function fetchAvailableModels(showFeedback = false) {
         .map((item) => (typeof item === 'string' ? item : item?.id || item?.name || ''))
         .filter(Boolean);
       if (ids.length > 0 || url === urls[urls.length - 1]) {
+        readyModelsCount = ids.length;
         availableModels = settings.provider === 'freellmapi'
           ? [...new Set([...ROUTING_STRATEGIES, ...ids])]
           : [...new Set(ids)];
+        applyAtmosphere();
         renderModelSelectors();
         if (showFeedback) showToast(`Loaded ${ids.length} model${ids.length === 1 ? '' : 's'} from ${PROVIDER_PRESETS[settings.provider]?.label || 'provider'}`);
         return;
@@ -467,7 +504,7 @@ async function fetchAvailableModels(showFeedback = false) {
 }
 
 /* ==========================================================================
-   IMAGE ATTACHMENTS (SCREENSHOT, FILE PICKER, PASTE, DRAG-DROP)
+   UNIVERSAL ATTACHMENTS (PICTURES, SCREENSHOTS, DOCUMENTS, CODE, BINARY)
    ========================================================================== */
 function compressImageDataUrl(dataUrl, maxDim = 1280, quality = 0.84) {
   return new Promise((resolve) => {
@@ -491,13 +528,6 @@ function compressImageDataUrl(dataUrl, maxDim = 1280, quality = 0.84) {
     img.onerror = () => resolve(dataUrl);
     img.src = dataUrl;
   });
-}
-
-function formatBytes(bytes) {
-  const n = Number(bytes) || 0;
-  if (n < 1024) return `${n} B`;
-  if (n < 1024 * 1024) return `${(n / 1024).toFixed(1)} KB`;
-  return `${(n / (1024 * 1024)).toFixed(1)} MB`;
 }
 
 async function addAttachmentImage(name, rawDataUrl, filePath = '') {
@@ -608,19 +638,52 @@ function openLightbox(src, caption = '') {
   modal.hidden = false;
 }
 
+let renameTargetSessionId = null;
+function openRenameModal(session) {
+  const modal = document.getElementById('rename-modal');
+  const input = document.getElementById('rename-input');
+  if (!modal || !input) return;
+  renameTargetSessionId = session.id;
+  input.value = session.title || '';
+  modal.hidden = false;
+  setTimeout(() => { input.focus(); input.select(); }, 20);
+}
+
 function initModals() {
   const lb = document.getElementById('lightbox-modal');
   document.getElementById('lightbox-close')?.addEventListener('click', () => { lb.hidden = true; });
-  lb?.addEventListener('click', (e) => {
-    if (e.target === lb) lb.hidden = true;
+  lb?.addEventListener('click', (e) => { if (e.target === lb) lb.hidden = true; });
+
+  const renModal = document.getElementById('rename-modal');
+  const renInput = document.getElementById('rename-input');
+  const closeRename = () => { renModal.hidden = true; renameTargetSessionId = null; };
+  const saveRename = () => {
+    const val = renInput?.value.trim();
+    if (val && renameTargetSessionId) {
+      const s = sessions.find((x) => x.id === renameTargetSessionId);
+      if (s) {
+        s.title = val;
+        saveSessions();
+        renderSessions(document.getElementById('session-search')?.value || '');
+        showToast('Session renamed');
+      }
+    }
+    closeRename();
+  };
+  document.getElementById('btn-rename-save')?.addEventListener('click', saveRename);
+  document.getElementById('btn-rename-cancel')?.addEventListener('click', closeRename);
+  renInput?.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') saveRename();
+    if (e.key === 'Escape') closeRename();
   });
+
   document.addEventListener('keydown', (e) => {
     if (e.key === 'Escape' && lb && !lb.hidden) lb.hidden = true;
   });
 }
 
 /* ==========================================================================
-   SESSIONS, CONTEXT ESTIMATION & MARKDOWN RENDERING
+   SESSIONS, PARALLEL CONTROLS, CONTEXT METER & MARKDOWN
    ========================================================================== */
 function getActiveSession() {
   return sessions.find((s) => s.id === activeSessionId) || null;
@@ -630,14 +693,16 @@ function createSession(title = 'New Twilight Session') {
   const s = {
     id: `s_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
     title,
+    model: settings.model,
     createdAt: Date.now(),
     messages: [],
   };
   sessions.unshift(s);
   activeSessionId = s.id;
   saveSessions();
-  renderSessions();
+  renderSessions(document.getElementById('session-search')?.value || '');
   renderMessages();
+  syncActiveSessionControls();
   updateContextPill();
   switchView('chat');
   return s;
@@ -654,47 +719,96 @@ function updateContextPill() {
   }
   let chars = (settings.systemPrompt || '').length;
   for (const m of s.messages) {
-    chars += (m.content || '').length;
+    chars += (m.content || '').length + (m.reasoning || '').length;
     if (m.images?.length) chars += m.images.length * 1200;
+    if (m.files?.length) chars += m.files.reduce((a, f) => a + (f.textContent?.length || 200), 0);
     if (m.toolSteps?.length) {
       for (const st of m.toolSteps) chars += (st.output || '').length;
     }
   }
-  const estTokens = Math.round(chars / 3.8) + (settings.cuaEnabled ? 1800 : 0);
+  const estTokens = Math.round(chars / 3.8) + (settings.cuaEnabled ? 2200 : 0);
   const label = estTokens >= 1000 ? `${(estTokens / 1000).toFixed(1)}k` : String(estTokens);
   pill.textContent = `Ctx: ${label} / 48k`;
   pill.classList.toggle('warn', estTokens > 36000);
+}
+
+function syncActiveSessionControls() {
+  const run = activeSessionId ? runningSessions.get(activeSessionId) : null;
+  const stopBtn = document.getElementById('btn-stop');
+  const banner = document.getElementById('live-banner');
+  const bannerText = document.getElementById('live-banner-text');
+  const compactBtn = document.getElementById('btn-compact');
+
+  if (stopBtn) stopBtn.hidden = !run;
+  if (compactBtn) compactBtn.disabled = Boolean(run);
+
+  if (run && banner && bannerText) {
+    const secs = Math.max(0, Math.floor((Date.now() - run.startedAt) / 1000));
+    bannerText.textContent = `⚙ Hermes is working (${secs}s) · ${run.statusLabel}`;
+    banner.hidden = false;
+  } else if (banner) {
+    banner.hidden = true;
+  }
 }
 
 function renderSessions(filter = '') {
   const list = document.getElementById('session-list');
   if (!list) return;
   const q = filter.trim().toLowerCase();
-  const filtered = q ? sessions.filter((s) => s.title.toLowerCase().includes(q)) : sessions;
+  const filtered = q
+    ? sessions.filter((s) => s.title.toLowerCase().includes(q) || (s.model || '').toLowerCase().includes(q))
+    : sessions;
 
   list.innerHTML = '';
   for (const s of filtered) {
+    const isRunning = runningSessions.has(s.id);
+    const modelShort = (s.model || settings.model || 'auto:smart').split('/').pop();
+    const subText = isRunning ? `${modelShort} · running…` : `${modelShort} · ${s.messages.length} msgs`;
+
     const item = document.createElement('div');
     item.className = `session-item${s.id === activeSessionId ? ' active' : ''}`;
     item.innerHTML = `
-      <span class="session-title">${escapeHTML(s.title)}</span>
-      <button class="session-del" title="Delete session" aria-label="Delete session">×</button>
+      <div class="session-info">
+        <span class="session-title">${escapeHTML(s.title)}</span>
+        <span class="session-sub${isRunning ? ' running' : ''}">${escapeHTML(subText)}</span>
+      </div>
+      <div class="session-actions">
+        <button class="session-ren" title="Rename session" aria-label="Rename session">✎</button>
+        <button class="session-del" title="Delete session" aria-label="Delete session">×</button>
+      </div>
     `;
     item.addEventListener('click', (e) => {
-      if (e.target.closest('.session-del')) return;
+      if (e.target.closest('.session-del') || e.target.closest('.session-ren')) return;
       activeSessionId = s.id;
+      if (s.model && s.model !== settings.model) {
+        settings.model = s.model;
+        saveSettings();
+        applyAtmosphere();
+        renderModelSelectors();
+      }
       renderSessions(filter);
       renderMessages();
+      syncActiveSessionControls();
       updateContextPill();
       switchView('chat');
     });
+    item.querySelector('.session-ren').addEventListener('click', (e) => {
+      e.stopPropagation();
+      openRenameModal(s);
+    });
     item.querySelector('.session-del').addEventListener('click', (e) => {
       e.stopPropagation();
+      const run = runningSessions.get(s.id);
+      if (run) {
+        run.abortController.abort();
+        runningSessions.delete(s.id);
+      }
       sessions = sessions.filter((x) => x.id !== s.id);
       if (activeSessionId === s.id) activeSessionId = sessions[0]?.id || null;
       saveSessions();
       renderSessions(filter);
       renderMessages();
+      syncActiveSessionControls();
       updateContextPill();
     });
     list.appendChild(item);
@@ -734,12 +848,28 @@ function renderMarkdown(text) {
   return safe;
 }
 
-function renderToolDrawerHTML(toolSteps) {
-  if (!toolSteps || toolSteps.length === 0) return '';
+function renderExecutionDrawerHTML(m) {
+  const hasReasoning = Boolean(m.reasoning && m.reasoning.trim());
+  const toolSteps = m.toolSteps || [];
+  if (!hasReasoning && toolSteps.length === 0) return '';
+
   const runningCount = toolSteps.filter((t) => t.status === 'running').length;
-  const label = runningCount > 0
-    ? `⚙ Running tools (${toolSteps.length} step${toolSteps.length > 1 ? 's' : ''})…`
-    : `✦ Used ${toolSteps.length} Computer Use / local tool${toolSteps.length > 1 ? 's' : ''}`;
+  let label = 'Thinking';
+  if (runningCount > 0) {
+    label = `⚙ Running tools (${toolSteps.length} step${toolSteps.length > 1 ? 's' : ''})…`;
+  } else if (toolSteps.length > 0) {
+    const prefix = hasReasoning ? 'Thinking & execution' : 'Execution';
+    label = `✦ ${prefix} · ${toolSteps.length} tool step${toolSteps.length > 1 ? 's' : ''}`;
+  } else if (hasReasoning) {
+    label = '✦ Thinking / Reasoning';
+  }
+
+  const reasoningHTML = hasReasoning
+    ? `<div class="tool-step done">
+        <div class="tool-step-head"><span>✦ Reasoning</span><span>thought</span></div>
+        <div class="tool-step-pre">${escapeHTML(m.reasoning.trim().slice(0, 3500))}</div>
+       </div>`
+    : '';
 
   const stepsHTML = toolSteps.map((st, idx) => {
     const icon = st.status === 'running' ? '⏳' : st.status === 'error' ? '✖' : '✓';
@@ -764,7 +894,7 @@ function renderToolDrawerHTML(toolSteps) {
   return `
     <details class="tool-drawer" ${runningCount > 0 ? 'open' : ''}>
       <summary><span>${label}</span><span>▾</span></summary>
-      <div class="tool-drawer-body">${stepsHTML}</div>
+      <div class="tool-drawer-body">${reasoningHTML}${stepsHTML}</div>
     </details>
   `;
 }
@@ -785,7 +915,7 @@ function renderMessages() {
   welcome.hidden = true;
   list.innerHTML = '';
 
-  for (const m of session.messages) {
+  session.messages.forEach((m, msgIdx) => {
     const row = document.createElement('div');
     row.className = `msg ${m.role}`;
 
@@ -801,15 +931,25 @@ function renderMessages() {
         ).join('')}</div>`
       : '';
 
-    const drawerHTML = m.role === 'assistant' ? renderToolDrawerHTML(m.toolSteps) : '';
-    const bodyHTML = m.content ? renderMarkdown(m.content) : (m.toolSteps?.length ? '' : '...');
+    const drawerHTML = m.role === 'assistant' ? renderExecutionDrawerHTML(m) : '';
+    const bodyHTML = m.content ? renderMarkdown(m.content) : (m.toolSteps?.length || m.reasoning ? '' : '...');
+
+    let footerHTML = '';
+    if (m.role === 'assistant' && (m.durationMs || m.tokens || m.failed)) {
+      const metaParts = [];
+      if (m.model) metaParts.push(m.model.split('/').pop());
+      if (m.durationMs) metaParts.push(`${(m.durationMs / 1000).toFixed(1)}s`);
+      if (m.tokens) metaParts.push(`${Number(m.tokens).toLocaleString()} tokens`);
+      const retryBtnHTML = m.failed ? `<button class="retry-btn" data-retry-idx="${msgIdx}">↻ Retry</button>` : '';
+      footerHTML = `<div class="msg-footer"><span>${escapeHTML(metaParts.join(' · '))}</span>${retryBtnHTML}</div>`;
+    }
 
     row.innerHTML = `
       <div class="msg-avatar">${m.role === 'user' ? 'YU' : '✦'}</div>
-      <div class="msg-bubble">${imgsHTML}${filesHTML}${drawerHTML}${bodyHTML}</div>
+      <div class="msg-bubble">${imgsHTML}${filesHTML}${drawerHTML}${bodyHTML}${footerHTML}</div>
     `;
     list.appendChild(row);
-  }
+  });
 
   list.querySelectorAll('.code-copy').forEach((btn) => {
     btn.addEventListener('click', () => {
@@ -835,41 +975,26 @@ function renderMessages() {
     });
   });
 
+  list.querySelectorAll('.retry-btn').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const idx = Number(btn.dataset.retryIdx);
+      const s = getActiveSession();
+      if (!s || Number.isNaN(idx)) return;
+      const prevUser = s.messages[idx - 1];
+      if (!prevUser || prevUser.role !== 'user') return;
+      s.messages.splice(idx - 1, 2);
+      pendingImages = [...(prevUser.images || [])];
+      pendingFiles = [...(prevUser.files || [])];
+      sendMessage(prevUser.content);
+    });
+  });
+
   if (scroll) scroll.scrollTop = scroll.scrollHeight;
 }
 
 /* ==========================================================================
-   LIVE ACTIVITY BANNER & TOOL APPROVAL MODAL
+   TOOL APPROVAL MODAL
    ========================================================================== */
-function startLiveBanner(label = 'Thinking…') {
-  liveStartTime = Date.now();
-  liveStatusLabel = label;
-  const banner = document.getElementById('live-banner');
-  if (banner) banner.hidden = false;
-  updateLiveBannerText();
-  clearInterval(liveTimerInterval);
-  liveTimerInterval = setInterval(updateLiveBannerText, 1000);
-}
-
-function setLiveBannerLabel(label) {
-  liveStatusLabel = label;
-  updateLiveBannerText();
-}
-
-function updateLiveBannerText() {
-  const el = document.getElementById('live-banner-text');
-  if (!el) return;
-  const secs = Math.max(0, Math.floor((Date.now() - liveStartTime) / 1000));
-  el.textContent = `⚙ Hermes is working (${secs}s) · ${liveStatusLabel}`;
-}
-
-function stopLiveBanner() {
-  clearInterval(liveTimerInterval);
-  liveTimerInterval = null;
-  const banner = document.getElementById('live-banner');
-  if (banner) banner.hidden = true;
-}
-
 function requestToolApproval(toolName, args) {
   if (settings.yoloMode) return Promise.resolve(true);
   return new Promise((resolve) => {
@@ -905,19 +1030,97 @@ function requestToolApproval(toolName, args) {
 }
 
 /* ==========================================================================
-   CHAT SEND, MULTIMODAL & WINDOWS COMPUTER USE AGENT LOOP
+   SLASH COMMANDS, MULTIMODAL & PARALLEL AGENT LOOP
    ========================================================================== */
+async function handleSlashCommand(text) {
+  const trimmed = text.trim();
+  if (!trimmed.startsWith('/')) return false;
+  const [cmd, ...rest] = trimmed.split(/\s+/);
+  const arg = rest.join(' ').trim();
+
+  switch (cmd.toLowerCase()) {
+    case '/model':
+      if (!arg) {
+        showToast(`Current model: ${settings.model}`);
+      } else {
+        selectModel(arg, true);
+      }
+      return true;
+    case '/compact':
+      await compactActiveSession();
+      return true;
+    case '/clear':
+      createSession();
+      showToast('Started a fresh session');
+      return true;
+    case '/skills':
+      switchView('skills');
+      return true;
+    case '/memory':
+      if (arg.startsWith('add ')) {
+        const parts = arg.slice(4).trim().split(/\s+/);
+        const k = parts.shift();
+        const v = parts.join(' ');
+        if (k && v && window.hermesMemory?.save) {
+          await window.hermesMemory.save(k, v);
+          await refreshSkillsAndMemory();
+          showToast(`Saved memory "${k}"`);
+          return true;
+        }
+      }
+      switchView('skills');
+      return true;
+    case '/help': {
+      const s = getActiveSession() || createSession('Slash Commands');
+      s.messages.push({
+        role: 'assistant',
+        content: [
+          '**Hermes Sunset Slash Commands:**',
+          '- `/model <id>` — Switch active model immediately',
+          '- `/compact` — Summarize older turns to free context tokens',
+          '- `/clear` — Start a brand new session',
+          '- `/skills` — Open Skills & `SKILL.md` installer',
+          '- `/memory` or `/memory add <key> <value>` — View or save persistent memory',
+          '- `/help` — Show this command list',
+        ].join('\n'),
+      });
+      saveSessions();
+      renderMessages();
+      return true;
+    }
+    default:
+      return false;
+  }
+}
+
 function buildEffectiveSystemPrompt() {
-  const base = settings.systemPrompt || SKILLS[0].prompt;
-  if (!settings.cuaEnabled || !window.hermesTools) return base;
-  return [
-    base,
-    '',
-    'You are running inside Hermes Sunset on Windows with native Computer Use and local system tools enabled.',
-    `Current working directory: ${settings.workDir || 'User Home'}`,
-    'You CAN directly access local files (read_file, write_file, list_directory), run PowerShell commands (run_powershell), capture & view the desktop screen (computer_screenshot), list/focus windows (computer_list_windows, computer_focus_window), click/scroll/type on Windows (computer_click, computer_scroll, computer_type), launch apps (computer_open_app), and fetch web pages (web_fetch).',
-    'Always use your tools directly instead of saying you cannot access the filesystem, screen, or local apps. Keep answers concise and helpful.',
-  ].join('\n');
+  const parts = [settings.systemPrompt || SKILLS[0].prompt];
+
+  const activeCustomSkills = installedSkills.filter((s) => s.enabled && s.prompt);
+  if (activeCustomSkills.length > 0) {
+    parts.push('', '## Installed Active Skills');
+    for (const sk of activeCustomSkills) {
+      parts.push(`### Skill: ${sk.name}`, sk.prompt.slice(0, 6000));
+    }
+  }
+
+  if (savedMemories.length > 0) {
+    parts.push('', '## Persistent User Memories');
+    for (const m of savedMemories.slice(0, 40)) {
+      parts.push(`- **${m.key}**: ${m.value}`);
+    }
+  }
+
+  if (settings.cuaEnabled && window.hermesTools) {
+    parts.push(
+      '',
+      'You are running inside Hermes Sunset on Windows with native Computer Use, Headless Chromium Browser, Memory, Skills, and local system tools enabled.',
+      `Current working directory: ${settings.workDir || 'User Home'}`,
+      'You CAN directly access local files (read_file, write_file, edit_file, list_directory, search_files), run PowerShell commands (run_powershell), capture & view the desktop screen (computer_screenshot), list/focus windows (computer_list_windows, computer_focus_window), click/scroll/type on Windows (computer_click, computer_scroll, computer_type), launch apps (computer_open_app), browse JS webpages & take webpage screenshots (browser_browse), read/write clipboard (clipboard_read, clipboard_write), save cross-session memories (memory_save/list/delete), and install SKILL.md files (install_skill).',
+      'Always use your tools directly instead of saying you cannot access the filesystem, screen, browser, or local apps. Keep answers concise and helpful.'
+    );
+  }
+  return parts.join('\n');
 }
 
 function sessionMessageToAPI(m) {
@@ -946,21 +1149,32 @@ function sessionMessageToAPI(m) {
 
 async function sendMessage(rawText) {
   const content = String(rawText || '').trim();
+  if (content && pendingImages.length === 0 && pendingFiles.length === 0) {
+    if (await handleSlashCommand(content)) return;
+  }
+
   const attachedImgs = [...pendingImages];
   const attachedFiles = [...pendingFiles];
   if (!content && attachedImgs.length === 0 && attachedFiles.length === 0) return;
-
-  pendingImages = [];
-  pendingFiles = [];
-  renderAttachmentStrip();
 
   let session = getActiveSession();
   const titleHint = (content || attachedFiles[0]?.name || attachedImgs[0]?.name || 'New Session').slice(0, 38);
   if (!session) {
     session = createSession(titleHint);
+  } else if (runningSessions.has(session.id)) {
+    showToast('This session is already running — click "+ New Session" to run another chat in parallel');
+    return;
   } else if (session.messages.length === 0) {
     session.title = titleHint;
   }
+
+  pendingImages = [];
+  pendingFiles = [];
+  renderAttachmentStrip();
+
+  const turnModel = settings.model;
+  session.model = turnModel;
+  const sessionId = session.id;
 
   const defaultMsg = attachedFiles.length && !attachedImgs.length
     ? 'Please inspect the attached file(s).'
@@ -972,79 +1186,108 @@ async function sendMessage(rawText) {
     images: attachedImgs.length ? attachedImgs : undefined,
     files: attachedFiles.length ? attachedFiles : undefined,
   });
-  const assistantMsg = { role: 'assistant', content: '', toolSteps: [] };
+
+  const assistantMsg = {
+    role: 'assistant',
+    content: '',
+    reasoning: '',
+    model: turnModel,
+    toolSteps: [],
+    durationMs: 0,
+    tokens: 0,
+    failed: false,
+  };
   session.messages.push(assistantMsg);
+
+  const ac = new AbortController();
+  const startedAt = Date.now();
+  const runState = {
+    abortController: ac,
+    startedAt,
+    statusLabel: `Calling ${turnModel || 'model'}…`,
+    model: turnModel,
+  };
+  runningSessions.set(sessionId, runState);
+
   saveSessions();
-  renderSessions();
-  renderMessages();
-  updateContextPill();
+  renderSessions(document.getElementById('session-search')?.value || '');
+  if (activeSessionId === sessionId) {
+    renderMessages();
+    syncActiveSessionControls();
+    updateContextPill();
+  }
 
-  const stopBtn = document.getElementById('btn-stop');
-  if (stopBtn) stopBtn.hidden = false;
-  startLiveBanner(`Calling ${settings.model || 'model'}…`);
-
-  abortController = new AbortController();
+  const maybeRenderActive = () => {
+    if (activeSessionId === sessionId) renderMessages();
+  };
 
   try {
     if (settings.provider === 'preview' || !settings.baseUrl) {
-      await streamPreviewResponse(content || '[Image attached]', assistantMsg, abortController.signal);
+      await streamPreviewResponse(content || '[Attachment]', assistantMsg, ac.signal, maybeRenderActive);
     } else {
-      await runAgentTurn(session, assistantMsg, abortController.signal).catch(async (err) => {
+      await runAgentTurn(session, assistantMsg, runState, ac.signal, maybeRenderActive).catch(async (err) => {
         // Auto-heal FreeLLMAPI if closed or key rotated (preserved from v1.1.1)
         const fixable = err.name === 'TypeError' || /^HTTP 40[13]/.test(err.message);
         if (settings.provider !== 'freellmapi' || !fixable || !window.freellmapi) throw err;
-        setLiveBannerLabel('Reconnecting FreeLLMAPI…');
+        runState.statusLabel = 'Reconnecting FreeLLMAPI…';
+        syncActiveSessionControls();
         const r = await window.freellmapi.setup();
         if (!r.ok) throw new Error(r.error);
         Object.assign(settings, { baseUrl: r.baseUrl, apiKey: r.key });
         saveSettings();
         assistantMsg.content = '';
+        assistantMsg.reasoning = '';
         assistantMsg.toolSteps = [];
-        await runAgentTurn(session, assistantMsg, abortController.signal);
+        await runAgentTurn(session, assistantMsg, runState, ac.signal, maybeRenderActive);
       });
     }
   } catch (err) {
+    assistantMsg.failed = true;
     if (err.name === 'AbortError') {
       assistantMsg.content += '\n\n*(Generation stopped)*';
     } else {
       assistantMsg.content = `**Connection Error:** ${err.message}\n\nOpen **API** or **Setup** to check your FreeLLMAPI connection, Base URL, or API key.`;
     }
-    renderMessages();
+    maybeRenderActive();
   } finally {
-    abortController = null;
-    stopLiveBanner();
-    if (stopBtn) stopBtn.hidden = true;
+    assistantMsg.durationMs = Date.now() - startedAt;
+    runningSessions.delete(sessionId);
     saveSessions();
-    updateContextPill();
+    renderSessions(document.getElementById('session-search')?.value || '');
+    if (activeSessionId === sessionId) {
+      renderMessages();
+      syncActiveSessionControls();
+      updateContextPill();
+    } else {
+      showToast(`Finished: ${session.title}`);
+    }
   }
 }
 
-async function streamPreviewResponse(prompt, targetMsg, signal) {
+async function streamPreviewResponse(prompt, targetMsg, signal, onUpdate) {
   const reply = [
     `✦ **Hermes Sunset (Preview Mode)**`,
     '',
     `You asked: *"${prompt}"*`,
     '',
-    'To unlock **FreeLLMAPI**, **Model Selection**, **Image Vision**, and **Windows Computer Use**, go to the **API** tab (or **Setup → Backend Preset → FreeLLMAPI (Local)**) for one-click setup.',
-    '',
-    'Once connected, Hermes can see your screen, inspect files, run PowerShell scripts, and switch between all ready models.',
+    'To unlock **FreeLLMAPI**, **Model Selection**, **Image & Document Vision**, **Headless Browser**, and **Windows Computer Use**, go to the **API** tab (or **Setup → Backend Preset → FreeLLMAPI (Local)**) for one-click setup.',
   ].join('\n');
 
   for (let i = 0; i < reply.length; i += 4) {
     if (signal.aborted) throw new DOMException('Aborted', 'AbortError');
     targetMsg.content += reply.slice(i, i + 4);
-    renderMessages();
+    onUpdate();
     await new Promise((r) => setTimeout(r, 12));
   }
 }
 
-async function streamCompletionOnce(apiMessages, tools, onTextDelta, signal) {
+async function streamCompletionOnce(modelId, apiMessages, tools, { onText, onReasoning }, signal) {
   const url = `${settings.baseUrl.replace(/\/$/, '')}/chat/completions`;
   const headers = { 'Content-Type': 'application/json' };
   if (settings.apiKey) headers.Authorization = `Bearer ${settings.apiKey}`;
 
   const payload = {
-    model: settings.model,
+    model: modelId,
     temperature: Number(settings.temperature) || 0.7,
     stream: true,
     messages: apiMessages,
@@ -1073,10 +1316,14 @@ async function streamCompletionOnce(apiMessages, tools, onTextDelta, signal) {
   if (contentType.includes('application/json')) {
     const json = await res.json();
     const msg = json.choices?.[0]?.message || {};
-    if (msg.content) onTextDelta(msg.content);
+    const reasoning = msg.reasoning_content || msg.reasoning || '';
+    if (reasoning && onReasoning) onReasoning(reasoning);
+    if (msg.content && onText) onText(msg.content);
     return {
       text: msg.content || '',
+      reasoning,
       toolCalls: Array.isArray(msg.tool_calls) ? msg.tool_calls : [],
+      tokens: json.usage?.total_tokens || 0,
     };
   }
 
@@ -1084,6 +1331,8 @@ async function streamCompletionOnce(apiMessages, tools, onTextDelta, signal) {
   const decoder = new TextDecoder();
   let buffer = '';
   let fullText = '';
+  let fullReasoning = '';
+  let totalTokens = 0;
   const tcMap = new Map();
 
   while (true) {
@@ -1100,13 +1349,19 @@ async function streamCompletionOnce(apiMessages, tools, onTextDelta, signal) {
       if (data === '[DONE]') continue;
       try {
         const json = JSON.parse(data);
-        const choice = json.choices?.[0];
-        const delta = choice?.delta;
+        if (json.usage?.total_tokens) totalTokens = json.usage.total_tokens;
+        const delta = json.choices?.[0]?.delta;
         if (!delta) continue;
+
+        const rDelta = delta.reasoning_content || delta.reasoning;
+        if (rDelta) {
+          fullReasoning += rDelta;
+          if (onReasoning) onReasoning(rDelta);
+        }
 
         if (delta.content) {
           fullText += delta.content;
-          onTextDelta(delta.content);
+          if (onText) onText(delta.content);
         }
 
         if (Array.isArray(delta.tool_calls)) {
@@ -1136,57 +1391,50 @@ async function streamCompletionOnce(apiMessages, tools, onTextDelta, signal) {
     .map(([, v]) => v)
     .filter((tc) => tc.function.name);
 
-  return { text: fullText, toolCalls };
+  return { text: fullText, reasoning: fullReasoning, toolCalls, tokens: totalTokens };
 }
 
-async function runAgentTurn(session, targetMsg, signal) {
+async function runAgentTurn(session, targetMsg, runState, signal, onUpdate) {
   const apiMessages = [
     { role: 'system', content: buildEffectiveSystemPrompt() },
     ...session.messages.slice(0, -1).map(sessionMessageToAPI),
   ];
 
   let useTools = Boolean(settings.cuaEnabled && window.hermesTools && cachedToolDefs.length > 0);
-  const MAX_STEPS = 12;
+  const MAX_STEPS = 14;
 
   for (let step = 0; step < MAX_STEPS; step++) {
     if (signal.aborted) throw new DOMException('Aborted', 'AbortError');
-    setLiveBannerLabel(step === 0 ? `Streaming from ${settings.model}…` : `Reasoning after tool step ${step}…`);
+    runState.statusLabel = step === 0 ? `Streaming from ${runState.model}…` : `Reasoning after tool step ${step}…`;
+    if (activeSessionId === session.id) syncActiveSessionControls();
+
+    const callbacks = {
+      onText: (chunk) => { targetMsg.content += chunk; onUpdate(); },
+      onReasoning: (chunk) => { targetMsg.reasoning += chunk; onUpdate(); },
+    };
 
     let turnResult;
     try {
-      turnResult = await streamCompletionOnce(
-        apiMessages,
-        useTools ? cachedToolDefs : null,
-        (chunk) => {
-          targetMsg.content += chunk;
-          renderMessages();
-        },
-        signal
-      );
+      turnResult = await streamCompletionOnce(runState.model, apiMessages, useTools ? cachedToolDefs : null, callbacks, signal);
     } catch (err) {
-      // If a provider/model rejects function calling (`tools`), retry gracefully without tools
       if (useTools && (err.status === 400 || err.status === 422) && /tool|function/i.test(err.body || err.message)) {
         useTools = false;
         showToast('This model does not support tool calling — retrying in standard chat mode', 3600);
-        turnResult = await streamCompletionOnce(
-          apiMessages,
-          null,
-          (chunk) => {
-            targetMsg.content += chunk;
-            renderMessages();
-          },
-          signal
-        );
+        turnResult = await streamCompletionOnce(runState.model, apiMessages, null, callbacks, signal);
       } else {
         throw err;
       }
     }
 
+    if (turnResult.tokens) targetMsg.tokens += turnResult.tokens;
+
     if (!turnResult.toolCalls || turnResult.toolCalls.length === 0) {
+      if (!targetMsg.tokens) {
+        targetMsg.tokens = Math.max(1, Math.round((targetMsg.content.length + targetMsg.reasoning.length) / 3.8));
+      }
       return;
     }
 
-    // Record assistant tool_calls turn in API history
     apiMessages.push({
       role: 'assistant',
       content: turnResult.text || null,
@@ -1205,16 +1453,11 @@ async function runAgentTurn(session, targetMsg, signal) {
         parsedArgs = {};
       }
 
-      const stepRecord = {
-        name,
-        args: parsedArgs,
-        status: 'running',
-        output: '',
-        imageDataUrl: '',
-      };
+      const stepRecord = { name, args: parsedArgs, status: 'running', output: '', imageDataUrl: '' };
       targetMsg.toolSteps.push(stepRecord);
-      setLiveBannerLabel(`Executing ${name} (step ${targetMsg.toolSteps.length})…`);
-      renderMessages();
+      runState.statusLabel = `Executing ${name} (step ${targetMsg.toolSteps.length})…`;
+      if (activeSessionId === session.id) syncActiveSessionControls();
+      onUpdate();
 
       const approved = await requestToolApproval(name, parsedArgs);
       let result;
@@ -1226,17 +1469,21 @@ async function runAgentTurn(session, targetMsg, signal) {
 
       stepRecord.status = result?.ok ? 'done' : 'error';
 
+      // Refresh Skills / Memory UI live if agent modified them
+      if (name === 'install_skill' || name.startsWith('memory_')) {
+        refreshSkillsAndMemory();
+      }
+
       let toolContentForModel;
-      if (name === 'computer_screenshot' && result?.ok && result.dataUrl) {
+      if ((name === 'computer_screenshot' || name === 'browser_browse') && result?.ok && result.dataUrl) {
         stepRecord.imageDataUrl = result.dataUrl;
-        stepRecord.output = `Captured ${result.width}x${result.height} screenshot (screen ${result.screenWidth}x${result.screenHeight})`;
-        injectedScreenshots.push(result);
+        const { dataUrl, ...restResult } = result;
+        injectedScreenshots.push({ name, dataUrl });
+        stepRecord.output = name === 'computer_screenshot'
+          ? `Captured ${result.width}x${result.height} screenshot (screen ${result.screenWidth}x${result.screenHeight})`
+          : JSON.stringify(restResult, null, 2);
         toolContentForModel = JSON.stringify({
-          ok: true,
-          width: result.width,
-          height: result.height,
-          screenWidth: result.screenWidth,
-          screenHeight: result.screenHeight,
+          ...restResult,
           note: 'The screenshot image is attached in the next user message so you can inspect it visually.',
         });
       } else {
@@ -1245,7 +1492,7 @@ async function runAgentTurn(session, targetMsg, signal) {
         toolContentForModel = pretty;
       }
 
-      renderMessages();
+      onUpdate();
 
       apiMessages.push({
         role: 'tool',
@@ -1255,12 +1502,11 @@ async function runAgentTurn(session, targetMsg, signal) {
       });
     }
 
-    // Feed captured screenshots via multimodal user message so FreeLLMAPI/Gemini/OpenRouter/OpenAI vision models see them
     if (injectedScreenshots.length > 0) {
       apiMessages.push({
         role: 'user',
         content: [
-          { type: 'text', text: 'Here is the desktop screenshot you just captured. Inspect it and continue.' },
+          { type: 'text', text: 'Here is the screenshot you just captured. Inspect it visually and continue.' },
           ...injectedScreenshots.map((s) => ({ type: 'image_url', image_url: { url: s.dataUrl } })),
         ],
       });
@@ -1278,13 +1524,17 @@ async function compactActiveSession() {
     showToast('Not enough messages to compact yet');
     return;
   }
+  if (runningSessions.has(s.id)) {
+    showToast('Wait for this session to finish before compacting');
+    return;
+  }
   if (settings.provider === 'preview' || !settings.baseUrl) {
     showToast('Connect a model first to compact context');
     return;
   }
   const btn = document.getElementById('btn-compact');
   if (btn) btn.disabled = true;
-  startLiveBanner('Compacting older conversation turns…');
+  showToast('Compacting older turns…');
 
   try {
     const keepTail = s.messages.slice(-2);
@@ -1295,12 +1545,13 @@ async function compactActiveSession() {
 
     let summary = '';
     await streamCompletionOnce(
+      settings.model,
       [
         { role: 'system', content: 'Summarize the following conversation concisely, preserving key facts, file paths, decisions, and code context.' },
         { role: 'user', content: transcript },
       ],
       null,
-      (chunk) => { summary += chunk; },
+      { onText: (chunk) => { summary += chunk; } },
       AbortSignal.timeout(45000)
     );
 
@@ -1317,7 +1568,6 @@ async function compactActiveSession() {
   } catch (err) {
     showToast(`Compact failed: ${err.message}`);
   } finally {
-    stopLiveBanner();
     if (btn) btn.disabled = false;
   }
 }
@@ -1366,10 +1616,7 @@ function initCUAView() {
     if (!window.hermesTools?.captureScreen) return;
     showToast('Capturing desktop screen…');
     const r = await window.hermesTools.captureScreen({ hideApp: true });
-    if (!r.ok) {
-      showToast(`Capture failed: ${r.error}`);
-      return;
-    }
+    if (!r.ok) return showToast(`Capture failed: ${r.error}`);
     lastPreviewShot = r;
     const img = document.getElementById('cua-preview-img');
     const hint = document.getElementById('cua-preview-hint');
@@ -1397,8 +1644,7 @@ function initCUAView() {
     const r = await window.hermesTools.listWindows();
     if (!r.ok) {
       if (logEl) logEl.textContent = r.error || 'Could not list windows.';
-      showToast(r.error || 'Window listing failed');
-      return;
+      return showToast(r.error || 'Window listing failed');
     }
     const lines = r.windows.map((w) => `${w.active ? '★' : '·'} [${w.process}] ${w.title} (${w.width}x${w.height})`);
     if (logEl) logEl.textContent = `Open Windows (${r.count}):\n` + lines.join('\n');
@@ -1502,10 +1748,7 @@ function initAPIView() {
 
   document.getElementById('btn-copy-baseurl')?.addEventListener('click', () => {
     const v = document.getElementById('api-baseurl-val')?.textContent || '';
-    if (v) {
-      navigator.clipboard.writeText(v);
-      showToast('Base URL copied');
-    }
+    if (v) { navigator.clipboard.writeText(v); showToast('Base URL copied'); }
   });
 
   document.getElementById('btn-reveal-key')?.addEventListener('click', (e) => {
@@ -1523,8 +1766,130 @@ function initAPIView() {
 }
 
 /* ==========================================================================
-   SKILLS & SETTINGS UI
+   SKILLS, SKILL.MD INSTALLER & PERSISTENT MEMORY UI
    ========================================================================== */
+async function refreshSkillsAndMemory() {
+  if (window.hermesSkills?.list) {
+    installedSkills = await window.hermesSkills.list().catch(() => []);
+  }
+  if (window.hermesMemory?.list) {
+    savedMemories = await window.hermesMemory.list().catch(() => []);
+  }
+  renderCustomSkills();
+  renderMemories();
+  applyAtmosphere();
+}
+
+function renderCustomSkills() {
+  const list = document.getElementById('custom-skills-list');
+  const count = document.getElementById('custom-skills-count');
+  if (count) count.textContent = `${installedSkills.length} installed`;
+  if (!list) return;
+
+  if (installedSkills.length === 0) {
+    list.innerHTML = '<span class="settings-hint">No custom SKILL.md installed yet. Pick a local SKILL.md, paste a raw URL, or tell Hermes in chat to install one.</span>';
+    return;
+  }
+
+  list.innerHTML = '';
+  for (const sk of installedSkills) {
+    const row = document.createElement('div');
+    row.className = 'custom-row';
+    row.innerHTML = `
+      <div class="custom-row-main">
+        <strong>${escapeHTML(sk.name)}</strong>
+        <span>${escapeHTML(sk.description || sk.source || '')}</span>
+      </div>
+      <div class="custom-row-actions">
+        <label class="toggle-row" title="Include this skill in every chat">
+          <input type="checkbox" ${sk.enabled ? 'checked' : ''}>
+          <span>Active</span>
+        </label>
+        <button class="btn-ghost btn-sm">Delete</button>
+      </div>
+    `;
+    row.querySelector('input').addEventListener('change', async (e) => {
+      await window.hermesSkills?.toggle(sk.id, e.target.checked);
+      await refreshSkillsAndMemory();
+      showToast(`${sk.name} ${e.target.checked ? 'enabled' : 'disabled'}`);
+    });
+    row.querySelector('button').addEventListener('click', async () => {
+      await window.hermesSkills?.delete(sk.id);
+      await refreshSkillsAndMemory();
+      showToast(`Removed skill ${sk.name}`);
+    });
+    list.appendChild(row);
+  }
+}
+
+function renderMemories() {
+  const list = document.getElementById('memory-list');
+  const count = document.getElementById('memory-count');
+  if (count) count.textContent = `${savedMemories.length} saved`;
+  if (!list) return;
+
+  if (savedMemories.length === 0) {
+    list.innerHTML = '<span class="settings-hint">No memories saved yet. Hermes can also save memories automatically using memory_save.</span>';
+    return;
+  }
+
+  list.innerHTML = '';
+  for (const m of savedMemories) {
+    const row = document.createElement('div');
+    row.className = 'custom-row';
+    row.innerHTML = `
+      <div class="custom-row-main">
+        <strong>${escapeHTML(m.key)}</strong>
+        <span>${escapeHTML(m.value)}</span>
+      </div>
+      <div class="custom-row-actions">
+        <button class="btn-ghost btn-sm">Delete</button>
+      </div>
+    `;
+    row.querySelector('button').addEventListener('click', async () => {
+      await window.hermesMemory?.delete(m.key);
+      await refreshSkillsAndMemory();
+      showToast(`Deleted memory "${m.key}"`);
+    });
+    list.appendChild(row);
+  }
+}
+
+function initSkillsAndMemoryEvents() {
+  document.getElementById('btn-skill-install-url')?.addEventListener('click', async () => {
+    const inp = document.getElementById('skill-source-input');
+    const src = inp?.value.trim();
+    if (!src) return showToast('Enter a local SKILL.md path or URL');
+    const r = await window.hermesSkills?.install(src, settings.workDir);
+    if (!r?.ok) return showToast(r?.error || 'Install failed', 3800);
+    inp.value = '';
+    await refreshSkillsAndMemory();
+    showToast(`Installed skill "${r.skill.name}"`);
+  });
+
+  document.getElementById('btn-skill-pick-file')?.addEventListener('click', async () => {
+    const r = await window.hermesSkills?.pickAndInstall(settings.workDir);
+    if (r?.canceled) return;
+    if (!r?.ok) return showToast(r?.error || 'Install failed', 3800);
+    await refreshSkillsAndMemory();
+    showToast(`Installed skill "${r.skill.name}"`);
+  });
+
+  document.getElementById('btn-mem-add')?.addEventListener('click', async () => {
+    const kEl = document.getElementById('mem-key-input');
+    const vEl = document.getElementById('mem-val-input');
+    const k = kEl?.value.trim();
+    const v = vEl?.value.trim();
+    if (!k || !v) return showToast('Enter both a memory key and value');
+    const r = await window.hermesMemory?.save(k, v);
+    if (!r?.ok) return showToast(r?.error || 'Save failed');
+    kEl.value = '';
+    vEl.value = '';
+    await refreshSkillsAndMemory();
+    showToast(`Saved memory "${k}"`);
+  });
+}
+
 function renderSkills() {
   const grid = document.getElementById('skills-grid');
   if (!grid) return;
@@ -1636,10 +2001,7 @@ function initSettingsEvents() {
 
   document.getElementById('btn-test-conn')?.addEventListener('click', async () => {
     const base = document.getElementById('set-baseurl').value.trim();
-    if (!base) {
-      showToast('Preview Mode active — no server required');
-      return;
-    }
+    if (!base) return showToast('Preview Mode active — no server required');
     try {
       const headers = {};
       const key = document.getElementById('set-apikey').value.trim();
@@ -1664,8 +2026,9 @@ async function refreshAllStatus(notify = false) {
     fetchAvailableModels(false),
     refreshFreeLLMAPIView(),
     runCUADoctor(false),
+    refreshSkillsAndMemory(),
   ]);
-  if (notify) showToast('Refreshed FreeLLMAPI, models & Windows CUA');
+  if (notify) showToast('Refreshed FreeLLMAPI, models, skills & Windows CUA');
 }
 
 /* ==========================================================================
@@ -1690,6 +2053,7 @@ async function boot() {
   initSettingsEvents();
   initCUAView();
   initAPIView();
+  initSkillsAndMemoryEvents();
   applyAtmosphere();
   renderSkills();
   renderSessions();
@@ -1697,7 +2061,19 @@ async function boot() {
   renderModelSelectors();
   updateContextPill();
 
+  // 1s live timer for any active running session
+  setInterval(() => {
+    if (activeSessionId && runningSessions.has(activeSessionId)) {
+      syncActiveSessionControls();
+    }
+  }, 1000);
+
   // Chat Toolbar events
+  document.getElementById('toolbar-model-filter')?.addEventListener('input', (e) => {
+    modelFilterQuery = e.target.value;
+    renderModelSelectors();
+  });
+
   document.getElementById('toolbar-model-select')?.addEventListener('change', (e) => {
     selectModel(e.target.value, true);
   });
@@ -1719,11 +2095,10 @@ async function boot() {
 
   document.getElementById('btn-compact')?.addEventListener('click', () => compactActiveSession());
 
-  // Composer image attach & screenshot capture
+  // Composer screenshot & universal paperclip attach
   document.getElementById('btn-snap-screen')?.addEventListener('click', async () => {
     if (!window.hermesTools?.captureScreen) {
-      showToast('Screenshot capture requires the Windows desktop app');
-      return;
+      return showToast('Screenshot capture requires the Windows desktop app');
     }
     const r = await window.hermesTools.captureScreen({ hideApp: true });
     if (!r.ok) return showToast(`Screenshot failed: ${r.error}`);
@@ -1736,11 +2111,8 @@ async function boot() {
     if (window.hermesTools?.pickAttachments) {
       const items = await window.hermesTools.pickAttachments();
       for (const item of items || []) {
-        if (item.kind === 'image') {
-          await addAttachmentImage(item.name, item.dataUrl, item.path);
-        } else {
-          addAttachmentFile(item);
-        }
+        if (item.kind === 'image') await addAttachmentImage(item.name, item.dataUrl, item.path);
+        else addAttachmentFile(item);
       }
       return;
     }
@@ -1752,7 +2124,6 @@ async function boot() {
     e.target.value = '';
   });
 
-  // Paste images directly into composer
   const input = document.getElementById('chat-input');
   input?.addEventListener('paste', async (e) => {
     const items = Array.from(e.clipboardData?.items || []);
@@ -1766,7 +2137,6 @@ async function boot() {
     showToast('Pasted image attached');
   });
 
-  // Drag-and-drop any files or images onto composer
   const dropzone = document.getElementById('composer-dropzone');
   dropzone?.addEventListener('dragover', (e) => {
     e.preventDefault();
@@ -1782,7 +2152,6 @@ async function boot() {
     }
   });
 
-  // Send / Stop
   const sendBtn = document.getElementById('btn-send');
   const stopBtn = document.getElementById('btn-stop');
 
@@ -1796,7 +2165,10 @@ async function boot() {
   };
 
   sendBtn?.addEventListener('click', triggerSend);
-  stopBtn?.addEventListener('click', () => abortController?.abort());
+  stopBtn?.addEventListener('click', () => {
+    const run = activeSessionId ? runningSessions.get(activeSessionId) : null;
+    run?.abortController.abort();
+  });
 
   input?.addEventListener('keydown', (e) => {
     if (e.key === 'Enter' && !e.shiftKey) {
@@ -1826,10 +2198,7 @@ async function boot() {
 
   document.getElementById('btn-export')?.addEventListener('click', () => {
     const s = getActiveSession();
-    if (!s || s.messages.length === 0) {
-      showToast('No messages to export yet');
-      return;
-    }
+    if (!s || s.messages.length === 0) return showToast('No messages to export yet');
     const md = `# ${s.title}\n\n` + s.messages.map((m) => `### ${m.role === 'user' ? 'You' : 'Hermes'}\n${m.content}`).join('\n\n');
     const blob = new Blob([md], { type: 'text/markdown' });
     const a = document.createElement('a');
@@ -1840,7 +2209,6 @@ async function boot() {
     showToast('Exported chat to Markdown');
   });
 
-  // Initial background status & models sync
   refreshAllStatus(false);
 }
 

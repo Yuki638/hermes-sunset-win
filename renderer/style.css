@@ -1077,8 +1077,8 @@ html, body {
 }
 
 .toolbar-select {
-  max-width: 240px;
-  min-width: 150px;
+  max-width: 220px;
+  min-width: 140px;
   padding: 5px 10px;
   border-radius: 9px;
   border: 1px solid var(--border-soft);
@@ -1088,6 +1088,23 @@ html, body {
   font-size: 11.5px;
   outline: none;
   cursor: pointer;
+}
+
+.toolbar-filter {
+  width: 92px;
+  padding: 5px 8px;
+  border-radius: 9px;
+  border: 1px solid var(--border-soft);
+  background: var(--glass-input);
+  color: var(--text-main);
+  font-family: var(--font-mono);
+  font-size: 11px;
+  outline: none;
+}
+
+.toolbar-filter:focus {
+  border-color: var(--border-glow);
+  width: 128px;
 }
 
 .toolbar-select:focus {
@@ -1678,6 +1695,161 @@ html, body {
 .approval-card h3 {
   font-size: 17px;
   color: var(--gold-soft);
+}
+
+.modal-input {
+  width: 100%;
+  padding: 9px 12px;
+  border-radius: 10px;
+  border: 1px solid var(--border-soft);
+  background: var(--glass-input);
+  color: var(--text-main);
+  font-family: inherit;
+  font-size: 13.5px;
+  outline: none;
+}
+
+.modal-input:focus {
+  border-color: var(--border-glow);
+}
+
+/* --- Session Subtitle, Rename, Turn Footer, Custom Skills & Memory --- */
+.session-info {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.session-sub {
+  font-family: var(--font-mono);
+  font-size: 10px;
+  color: var(--text-dim);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.session-sub.running {
+  color: var(--gold);
+}
+
+.session-actions {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
+
+.session-ren {
+  opacity: 0;
+  border: none;
+  background: transparent;
+  color: var(--text-dim);
+  cursor: pointer;
+  font-size: 12px;
+  padding: 0 4px;
+  transition: opacity 0.15s ease, color 0.15s ease;
+}
+
+.session-item:hover .session-ren {
+  opacity: 1;
+}
+
+.session-ren:hover {
+  color: var(--gold);
+}
+
+.msg-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-top: 8px;
+  padding-top: 6px;
+  border-top: 1px solid rgba(214, 126, 178, 0.16);
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  color: var(--text-dim);
+}
+
+.retry-btn {
+  border: 1px solid var(--border-soft);
+  background: rgba(255, 207, 77, 0.12);
+  color: var(--gold-soft);
+  border-radius: 7px;
+  padding: 2px 9px;
+  font-size: 11px;
+  cursor: pointer;
+}
+
+.retry-btn:hover {
+  border-color: var(--gold);
+}
+
+.skill-install-row {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.skill-install-row input {
+  flex: 1;
+  min-width: 160px;
+  padding: 8px 11px;
+  border-radius: 10px;
+  border: 1px solid var(--border-soft);
+  background: var(--glass-input);
+  color: var(--text-main);
+  font-size: 12.5px;
+  outline: none;
+}
+
+.skill-install-row input:focus {
+  border-color: var(--border-glow);
+}
+
+.custom-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.custom-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 9px 12px;
+  border-radius: 11px;
+  background: rgba(22, 10, 38, 0.68);
+  border: 1px solid var(--border-soft);
+}
+
+.custom-row-main {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.custom-row-main strong {
+  font-size: 13px;
+  color: var(--gold-soft);
+}
+
+.custom-row-main span {
+  font-size: 11.5px;
+  color: var(--text-muted);
+  word-break: break-word;
+}
+
+.custom-row-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
 }
 
 [hidden] { display: none !important; }

@@ -8,18 +8,15 @@ A chat app for Windows with a pretty sunset meadow. It talks to free AI models t
 
 ## Step 1: Get the app
 
-1. On this page, click the green **`<> Code`** button.
-2. Click **`Download ZIP`**.
-3. Go to your **Downloads** folder.
-4. **Right-click** `hermes-sunset-win-main.zip` → click **`Extract All...`** → click **`Extract`**.
-5. A new folder opens. **Double-click** `install` (the file named `install.bat`).
-6. A blue box says "Windows protected your PC"? Click **`More info`** → **`Run anyway`**.
-7. A black window opens. **Do nothing. Wait 1 to 3 minutes.**
-8. The app opens by itself. Done!
+1. Click this link: **[Download Hermes Sunset](../../releases/latest)**
+2. Click **`Hermes.Sunset-1.1.0-win-x64-nsis.exe`**. It downloads.
+3. Open your **Downloads** folder. **Double-click** that file.
+4. A blue box says "Windows protected your PC"? Click **`More info`** → **`Run anyway`**.
+5. Click **Next** until it is done. The app opens.
 
 Next time: just click **Hermes Sunset** on your Desktop.
 
-> Use this way, not the old file on the Releases page. That old file does not have FreeLLMAPI.
+> Don't want to install? Download **`Hermes.Sunset-1.1.0-win-portable.exe`** instead and double-click it. It just runs.
 
 ---
 
@@ -55,7 +52,6 @@ Now go back to Hermes Sunset and say hi. 🎉
 | You see | Do this |
 |---|---|
 | Blue box "Windows protected your PC" | Click **More info** → **Run anyway** |
-| The black install window stopped | Double-click `install` again. It fixes itself. |
 | "Could not install FreeLLMAPI" | Open the **Microsoft Store**, search **FreeLLMAPI**, click **Get**. Then pick FreeLLMAPI (Local) in Settings again. |
 | "FreeLLMAPI did not start" | Click Start, type **FreeLLMAPI**, open it. Then pick FreeLLMAPI (Local) in Settings again. |
 | "key was not found" | Click the FreeLLMAPI icon near the clock → **Copy Key** → paste it in Settings → **API Key** → **Save**. |

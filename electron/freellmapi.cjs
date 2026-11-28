@@ -99,4 +99,23 @@ async function setup(say) {
   return { ok: false, error: 'FreeLLMAPI is running but its key was not found. Copy it from the tray icon (Copy Key).' };
 }
 
-module.exports = { setup, findKey };
+async function getStatus() {
+  const code = await status();
+  const running = code > 0;
+  let key = '';
+  if (running) {
+    key = await findKey();
+  }
+  return {
+    running,
+    baseUrl: `${BASE}/v1`,
+    dashboardUrl: BASE,
+    key,
+  };
+}
+
+function getDashboardUrl() {
+  return BASE;
+}
+
+module.exports = { setup, findKey, getStatus, getDashboardUrl };

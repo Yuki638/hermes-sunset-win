@@ -23,24 +23,38 @@
         <div class="brand-emblem" aria-hidden="true">✦</div>
         <span class="brand-name">HERMES</span>
         <span class="brand-tag">SUNSET</span>
-        <span class="status-pill" id="status-pill">
-          <span class="status-dot"></span>
+        <span class="status-pill" id="status-pill" title="Active AI Provider">
+          <span class="status-dot" id="status-dot"></span>
           <span id="status-text">Preview Mode</span>
+        </span>
+        <span class="status-pill cua-pill" id="cua-pill" title="Windows Computer Use & Local Tools status">
+          <span class="status-dot" id="cua-dot"></span>
+          <span id="cua-pill-text">Win CUA …</span>
         </span>
       </div>
 
       <div class="titlebar-center" id="titlebar-model">hermes · twilight-v1</div>
 
-      <div class="titlebar-controls">
-        <button class="win-btn" id="btn-min" title="Minimize" aria-label="Minimize">
-          <svg viewBox="0 0 12 12"><rect x="1" y="5.5" width="10" height="1.2" fill="currentColor"/></svg>
-        </button>
-        <button class="win-btn" id="btn-max" title="Maximize" aria-label="Maximize">
-          <svg viewBox="0 0 12 12"><rect x="1.5" y="1.5" width="9" height="9" fill="none" stroke="currentColor" stroke-width="1.2"/></svg>
-        </button>
-        <button class="win-btn win-close" id="btn-close" title="Close" aria-label="Close">
-          <svg viewBox="0 0 12 12"><path d="M2 2l8 8M10 2l-8 8" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/></svg>
-        </button>
+      <div class="titlebar-right">
+        <div class="titlebar-actions">
+          <button class="tb-icon-btn" id="btn-tb-dashboard" title="Open FreeLLMAPI Dashboard" aria-label="Open FreeLLMAPI Dashboard">
+            <svg viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.4"><circle cx="8" cy="8" r="6"/><path d="M2.3 8h11.4M8 2a9.5 9.5 0 0 1 0 12M8 2a9.5 9.5 0 0 0 0 12"/></svg>
+          </button>
+          <button class="tb-icon-btn" id="btn-tb-refresh" title="Refresh Models, FreeLLMAPI & CUA Status" aria-label="Refresh">
+            <svg viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><path d="M13.5 8a5.5 5.5 0 1 1-1.4-3.7M13.5 2.5v2.8h-2.8"/></svg>
+          </button>
+        </div>
+        <div class="titlebar-controls">
+          <button class="win-btn" id="btn-min" title="Minimize" aria-label="Minimize">
+            <svg viewBox="0 0 12 12"><rect x="1" y="5.5" width="10" height="1.2" fill="currentColor"/></svg>
+          </button>
+          <button class="win-btn" id="btn-max" title="Maximize" aria-label="Maximize">
+            <svg viewBox="0 0 12 12"><rect x="1.5" y="1.5" width="9" height="9" fill="none" stroke="currentColor" stroke-width="1.2"/></svg>
+          </button>
+          <button class="win-btn win-close" id="btn-close" title="Close" aria-label="Close">
+            <svg viewBox="0 0 12 12"><path d="M2 2l8 8M10 2l-8 8" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/></svg>
+          </button>
+        </div>
       </div>
     </header>
 
@@ -54,16 +68,38 @@
         </button>
 
         <nav class="nav-tabs" role="tablist" aria-label="Workspace sections">
-          <button class="nav-tab active" data-view="chat" role="tab" aria-selected="true">
+          <button class="nav-tab active" data-view="chat" role="tab" aria-selected="true" title="Chat">
             <span class="tab-icon">◈</span> Chat
           </button>
-          <button class="nav-tab" data-view="skills" role="tab" aria-selected="false">
+          <button class="nav-tab" data-view="cua" role="tab" aria-selected="false" title="Windows Computer Use">
+            <span class="tab-icon">⊞</span> CUA
+          </button>
+          <button class="nav-tab" data-view="api" role="tab" aria-selected="false" title="FreeLLMAPI & Models">
+            <span class="tab-icon">✧</span> API
+          </button>
+          <button class="nav-tab" data-view="skills" role="tab" aria-selected="false" title="Skills & Personas">
             <span class="tab-icon">✦</span> Skills
           </button>
-          <button class="nav-tab" data-view="settings" role="tab" aria-selected="false">
-            <span class="tab-icon">⚙</span> Settings
+          <button class="nav-tab" data-view="settings" role="tab" aria-selected="false" title="Settings">
+            <span class="tab-icon">⚙</span> Setup
           </button>
         </nav>
+
+        <div class="sidebar-section-label">Quick Computer Use</div>
+        <div class="quick-cua-list" id="quick-cua-list">
+          <button class="quick-cua-btn" data-cua-prompt="Use computer_list_windows to list my currently open Windows apps and summarize what is open.">
+            <span class="q-glyph">⊞</span><span>Inspect Open Windows</span>
+          </button>
+          <button class="quick-cua-btn" data-cua-prompt="Use computer_screenshot to look at what is currently visible on my desktop screen and briefly describe it.">
+            <span class="q-glyph">◎</span><span>Read Current Screen</span>
+          </button>
+          <button class="quick-cua-btn" data-cua-prompt="Use run_powershell to check my Windows PC CPU, RAM, GPU, and disk space concisely.">
+            <span class="q-glyph">⌘</span><span>PC Health Check</span>
+          </button>
+          <button class="quick-cua-btn" data-cua-prompt="Use web_fetch on https://news.ycombinator.com to check the top 3 stories right now and give me a crisp summary.">
+            <span class="q-glyph">◈</span><span>Web &amp; Summarize</span>
+          </button>
+        </div>
 
         <div class="sidebar-search">
           <input type="text" id="session-search" placeholder="Search sessions..." aria-label="Search sessions">
@@ -75,7 +111,7 @@
         <div class="sidebar-footer">
           <div class="footer-meta">
             <span class="pixel-badge">WIN x64</span>
-            <span id="app-version">v1.0.0</span>
+            <span id="app-version">v1.2.0</span>
           </div>
           <button class="icon-pill" id="btn-export" title="Export current chat to Markdown">Export .md</button>
         </div>
@@ -85,43 +121,88 @@
       <main class="stage">
         <!-- VIEW 1: CHAT -->
         <section class="view view-chat active" id="view-chat">
+          <!-- Chat Toolbar (Model Picker, Workdir, Context, Compact, CUA Toggle) -->
+          <div class="chat-toolbar">
+            <div class="toolbar-group">
+              <label class="toolbar-label" for="toolbar-model-select">Model</label>
+              <select class="toolbar-select" id="toolbar-model-select" title="Select active AI model"></select>
+              <button class="toolbar-btn icon-only" id="btn-refresh-models" title="Refresh available models from provider">↻</button>
+            </div>
+
+            <button class="toolbar-btn" id="btn-workdir" title="Working directory for local files &amp; PowerShell">
+              <svg viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.4"><path d="M2 4.5h4l1.5 1.5H14v6.5a1 1 0 0 1-1 1H3a1 1 0 0 1-1-1V4.5z"/></svg>
+              <span id="workdir-label">Home</span>
+            </button>
+
+            <div class="toolbar-spacer"></div>
+
+            <span class="ctx-pill" id="ctx-pill" title="Estimated prompt context tokens vs 48k target">Ctx: 0 / 48k</span>
+            <button class="toolbar-btn" id="btn-compact" title="Summarize older messages in this session to free up context">Compact</button>
+
+            <label class="cua-switch-wrap" title="Enable Windows Computer Use, PowerShell, File &amp; Web tools">
+              <span class="toolbar-label">CUA</span>
+              <input type="checkbox" id="toggle-cua" checked>
+              <span class="switch-track"></span>
+            </label>
+          </div>
+
           <div class="messages-scroll" id="messages-scroll">
             <div class="welcome-card" id="welcome-card">
               <div class="welcome-badge">HERMES AGENT · SUNSET EDITION</div>
               <h1>Good evening, traveler.</h1>
-              <p>A calm twilight workspace for code, ideas, and local or cloud models on Windows. Pick a prompt below or start typing.</p>
+              <p>A twilight Windows workspace with <strong>Computer Use</strong>, local files &amp; PowerShell, vision image attachments, and one-click FreeLLMAPI routing.</p>
               <div class="starter-grid">
-                <button class="starter-card" data-prompt="Write a clean PowerShell script to organize my Downloads folder by file type.">
+                <button class="starter-card" data-prompt="Use computer_screenshot to look at my screen and tell me what apps I have open.">
+                  <span class="starter-tag">Computer Use</span>
+                  <strong>See My Screen</strong>
+                  <span>Capture desktop &amp; inspect active windows</span>
+                </button>
+                <button class="starter-card" data-prompt="Use list_directory to inspect my current working folder and summarize the files inside.">
+                  <span class="starter-tag">Local Files</span>
+                  <strong>Inspect Folder</strong>
+                  <span>Read local files, scripts, or binary headers</span>
+                </button>
+                <button class="starter-card" data-prompt="Use run_powershell to check my Windows CPU, RAM, GPU, and disk free space cleanly.">
                   <span class="starter-tag">Windows</span>
-                  <strong>Organize Downloads</strong>
-                  <span>Generate a safe PowerShell script</span>
+                  <strong>System Health Check</strong>
+                  <span>Live hardware &amp; OS status via PowerShell</span>
                 </button>
                 <button class="starter-card" data-prompt="Help me design a cozy pixel-art RPG inventory UI with color tokens and layout tips.">
                   <span class="starter-tag">Design</span>
                   <strong>Pixel UI Direction</strong>
                   <span>Palette, typography &amp; HUD layout</span>
                 </button>
-                <button class="starter-card" data-prompt="Explain async/await and event loops in JavaScript with a clear real-world example.">
-                  <span class="starter-tag">Code</span>
-                  <strong>Master Async JS</strong>
-                  <span>Clear breakdown with examples</span>
-                </button>
-                <button class="starter-card" data-prompt="Give me 5 creative weekend coding project ideas I can build and ship in 48 hours.">
-                  <span class="starter-tag">Ideas</span>
-                  <strong>Weekend Builds</strong>
-                  <span>5 shippable project concepts</span>
-                </button>
               </div>
             </div>
             <div class="messages-list" id="messages-list"></div>
           </div>
 
+          <!-- Live Working Activity Banner -->
+          <div class="live-banner" id="live-banner" hidden>
+            <span class="live-spinner" aria-hidden="true"></span>
+            <span class="live-banner-text" id="live-banner-text">Hermes is working…</span>
+          </div>
+
+          <!-- Attached Images Strip -->
+          <div class="attach-strip" id="attach-strip" hidden></div>
+
           <!-- Composer -->
-          <div class="composer-wrap">
+          <div class="composer-wrap" id="composer-dropzone">
             <div class="composer-box">
-              <textarea id="chat-input" rows="1" placeholder="Message Hermes... (Enter to send, Shift+Enter for new line)" aria-label="Message Hermes"></textarea>
+              <textarea id="chat-input" rows="1" placeholder="Message Hermes... (Paste or drop images, Enter to send, Shift+Enter for new line)" aria-label="Message Hermes"></textarea>
               <div class="composer-actions">
-                <span class="active-skill-pill" id="active-skill-pill" hidden></span>
+                <div class="composer-left">
+                  <button class="composer-tool-btn" id="btn-snap-screen" title="Capture Windows desktop screenshot and attach">
+                    <svg viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.4"><rect x="2" y="4" width="12" height="9" rx="1.5"/><circle cx="8" cy="8.5" r="2.2"/><path d="M5.5 4l1-1.5h3L10.5 4"/></svg>
+                    <span>Screenshot</span>
+                  </button>
+                  <button class="composer-tool-btn" id="btn-attach-img" title="Attach image file(s) from your PC">
+                    <svg viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.4"><rect x="2" y="2.5" width="12" height="11" rx="1.5"/><circle cx="5.7" cy="6" r="1"/><path d="M2.5 11.5l3.2-3 2.5 2.2 2.2-2.2 3.1 3"/></svg>
+                    <span>Image</span>
+                  </button>
+                  <input type="file" id="hidden-file-input" accept="image/*" multiple hidden>
+                  <span class="active-skill-pill" id="active-skill-pill" hidden></span>
+                </div>
                 <div class="composer-right">
                   <button class="stop-btn" id="btn-stop" hidden>Stop</button>
                   <button class="send-btn" id="btn-send" title="Send message" aria-label="Send message">
@@ -134,7 +215,107 @@
           </div>
         </section>
 
-        <!-- VIEW 2: SKILLS & PERSONAS -->
+        <!-- VIEW 2: WINDOWS COMPUTER USE -->
+        <section class="view view-cua" id="view-cua">
+          <div class="view-header">
+            <span class="view-kicker">DESKTOP AUTOMATION</span>
+            <h2>Windows Computer Use &amp; Local Tools</h2>
+            <p>Let Hermes see your screen, list or focus windows, click &amp; type, read/write local files, and run PowerShell commands in your working directory.</p>
+          </div>
+
+          <div class="cua-stack">
+            <div class="settings-card">
+              <h3>System Capabilities</h3>
+              <div class="cua-chips">
+                <span class="chip" id="chip-capture">Screen Capture: …</span>
+                <span class="chip" id="chip-win32">Win32 Input: …</span>
+                <span class="chip" id="chip-ps">PowerShell: …</span>
+                <span class="chip" id="chip-cwd">Folder: …</span>
+              </div>
+
+              <div class="settings-actions wrap-actions">
+                <button class="btn-gold" id="btn-cua-doctor">Run CUA Doctor</button>
+                <button class="btn-ghost" id="btn-cua-capture">Test Screen Capture</button>
+                <button class="btn-ghost" id="btn-cua-windows">List Open Windows</button>
+                <button class="btn-ghost" id="btn-cua-attach-preview" hidden>Attach Preview to Chat</button>
+              </div>
+
+              <div class="cua-toggles">
+                <label class="toggle-row">
+                  <input type="checkbox" id="cua-enable-tools" checked>
+                  <span>Enable Computer Use &amp; Local Agent Tools in Chat</span>
+                </label>
+                <label class="toggle-row">
+                  <input type="checkbox" id="cua-yolo-mode" checked>
+                  <span>Autonomous Mode (YOLO — run tools without confirmation popups)</span>
+                </label>
+              </div>
+            </div>
+
+            <div class="settings-card">
+              <h3>Desktop Vision Preview</h3>
+              <div class="cua-preview-box" id="cua-preview-box">
+                <img id="cua-preview-img" alt="Desktop screenshot preview" hidden>
+                <p class="settings-hint" id="cua-preview-hint">Click <strong>Test Screen Capture</strong> to verify Windows desktop vision.</p>
+              </div>
+            </div>
+
+            <div class="settings-card">
+              <h3>Diagnostics Output</h3>
+              <pre class="log-console" id="cua-log-console">Ready. Click "Run CUA Doctor" to inspect Windows Computer Use capabilities.</pre>
+            </div>
+          </div>
+        </section>
+
+        <!-- VIEW 3: FREELMAPI & MODELS -->
+        <section class="view view-api" id="view-api">
+          <div class="view-header">
+            <span class="view-kicker">UNIFIED LOCAL ROUTER</span>
+            <h2>FreeLLMAPI &amp; Available Models</h2>
+            <p>One-click connection to FreeLLMAPI on Windows. Click any ready model below to switch Hermes immediately.</p>
+          </div>
+
+          <div class="cua-stack">
+            <div class="settings-card">
+              <div class="card-head-row">
+                <h3>FreeLLMAPI Status</h3>
+                <span class="chip" id="api-status-chip">Checking…</span>
+              </div>
+              <p class="settings-hint" id="api-summary-text">Checking local FreeLLMAPI server…</p>
+
+              <div class="kv-grid">
+                <span class="kv-label">Base URL</span>
+                <code class="kv-val" id="api-baseurl-val">http://127.0.0.1:31415/v1</code>
+                <button class="btn-ghost btn-sm" id="btn-copy-baseurl">Copy</button>
+
+                <span class="kv-label">Unified Key</span>
+                <code class="kv-val" id="api-key-val">••••••••••••••••••••</code>
+                <div class="kv-btns">
+                  <button class="btn-ghost btn-sm" id="btn-reveal-key">Reveal</button>
+                  <button class="btn-ghost btn-sm" id="btn-copy-key">Copy</button>
+                </div>
+              </div>
+
+              <div class="settings-actions wrap-actions">
+                <button class="btn-gold" id="btn-api-oneclick">✦ One-Click Connect / Start FreeLLMAPI</button>
+                <button class="btn-ghost" id="btn-api-dashboard">Open FreeLLMAPI Dashboard</button>
+                <button class="btn-ghost" id="btn-api-refresh-models">↻ Refresh Models</button>
+              </div>
+            </div>
+
+            <div class="settings-card">
+              <div class="card-head-row">
+                <h3>Ready Models (Click to Switch)</h3>
+                <span class="settings-hint" id="api-models-count">0 models</span>
+              </div>
+              <div class="models-chip-grid" id="models-chip-grid">
+                <span class="settings-hint">Connect a provider or click Refresh Models to load available models.</span>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <!-- VIEW 4: SKILLS & PERSONAS -->
         <section class="view view-skills" id="view-skills">
           <div class="view-header">
             <span class="view-kicker">HERMES CAPABILITIES</span>
@@ -144,12 +325,12 @@
           <div class="skills-grid" id="skills-grid"></div>
         </section>
 
-        <!-- VIEW 3: SETTINGS -->
+        <!-- VIEW 5: SETTINGS -->
         <section class="view view-settings" id="view-settings">
           <div class="view-header">
             <span class="view-kicker">CONFIGURATION</span>
             <h2>Connection &amp; Atmosphere</h2>
-            <p>Connect to a local Hermes Agent, Ollama, OpenRouter, or OpenAI — and tune the twilight backdrop.</p>
+            <p>Pick <strong>FreeLLMAPI (Local)</strong> for one-click free AI setup, or connect to Hermes Agent, Ollama, OpenRouter, or OpenAI.</p>
           </div>
 
           <div class="settings-grid">
@@ -159,24 +340,25 @@
                 <label for="set-provider">Backend Preset</label>
                 <select id="set-provider">
                   <option value="preview">Preview Mode (No API Key Needed)</option>
+                  <option value="freellmapi">FreeLLMAPI (Local — One-Click Setup)</option>
                   <option value="hermes">Hermes Agent (Local / Remote)</option>
                   <option value="openrouter">OpenRouter</option>
-                  <option value="freellmapi">FreeLLMAPI (Local)</option>
                   <option value="openai">OpenAI</option>
                   <option value="ollama">Ollama (Local Windows)</option>
                 </select>
               </div>
               <div class="field">
                 <label for="set-baseurl">API Base URL</label>
-                <input type="text" id="set-baseurl" placeholder="http://127.0.0.1:11434/v1">
+                <input type="text" id="set-baseurl" placeholder="http://127.0.0.1:31415/v1">
               </div>
               <div class="field">
                 <label for="set-apikey">API Key / Token</label>
                 <input type="password" id="set-apikey" placeholder="sk-... (stored locally on this PC)">
               </div>
               <div class="field">
-                <label for="set-model">Model ID</label>
-                <input type="text" id="set-model" placeholder="e.g. anthropic/claude-sonnet-4 or llama3.2">
+                <label for="set-model">Model ID <button type="button" class="inline-link-btn" id="btn-settings-fetch-models">↻ Load Models</button></label>
+                <input type="text" id="set-model" list="settings-model-datalist" placeholder="e.g. auto:smart, anthropic/claude-sonnet-4, llama3.2">
+                <datalist id="settings-model-datalist"></datalist>
               </div>
               <div class="field">
                 <label for="set-temp">Temperature <span id="temp-readout">0.7</span></label>
@@ -217,11 +399,34 @@
                 <span class="swatch" style="background:#f26b3a" title="Sunset Ember"></span>
                 <span class="swatch" style="background:#ffcf4d" title="Golden Horizon"></span>
               </div>
-              <p class="settings-hint">All settings and chats stay 100% private on your Windows machine.</p>
+              <p class="settings-hint">All settings, chats, and local tools stay 100% private on your Windows machine.</p>
             </div>
           </div>
         </section>
       </main>
+    </div>
+  </div>
+
+  <!-- Image Lightbox Modal -->
+  <div class="modal-backdrop" id="lightbox-modal" hidden>
+    <div class="lightbox-inner">
+      <button class="lightbox-close" id="lightbox-close" aria-label="Close preview">×</button>
+      <img id="lightbox-img" alt="Full preview">
+      <div class="lightbox-caption" id="lightbox-caption"></div>
+    </div>
+  </div>
+
+  <!-- Tool Approval Modal (when YOLO is OFF) -->
+  <div class="modal-backdrop" id="approval-modal" hidden>
+    <div class="approval-card">
+      <div class="welcome-badge">COMPUTER USE APPROVAL</div>
+      <h3 id="approval-title">Allow tool execution?</h3>
+      <pre class="log-console" id="approval-args"></pre>
+      <div class="settings-actions">
+        <button class="btn-gold" id="btn-approve-once">Allow</button>
+        <button class="btn-ghost" id="btn-approve-yolo">Allow &amp; Turn On YOLO</button>
+        <button class="stop-btn" id="btn-approve-deny">Deny</button>
+      </div>
     </div>
   </div>
 

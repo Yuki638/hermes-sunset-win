@@ -1,14 +1,18 @@
-const { app, BrowserWindow, ipcMain, shell } = require('electron');
+const { app, BrowserWindow, ipcMain, shell, dialog } = require('electron');
+const fs = require('fs');
+const os = require('os');
 const path = require('path');
+const freellmapi = require('./freellmapi.cjs');
+const cuaTools = require('./cua-tools.cjs');
 
 let mainWindow = null;
 
 function createWindow() {
   mainWindow = new BrowserWindow({
-    width: 1280,
-    height: 820,
-    minWidth: 920,
-    minHeight: 620,
+    width: 1320,
+    height: 850,
+    minWidth: 960,
+    minHeight: 640,
     frame: false,
     backgroundColor: '#12081f',
     icon: path.join(__dirname, '..', 'build', 'icon.ico'),
@@ -38,10 +42,8 @@ function createWindow() {
   });
 }
 
-ipcMain.handle('window:minimize', () => {
-  mainWindow?.minimize();
-});
-
+// --- Window controls ---
+ipcMain.handle('window:minimize', () => mainWindow?.minimize());
 ipcMain.handle('window:maximize-toggle', () => {
   if (!mainWindow) return false;
   if (mainWindow.isMaximized()) {
@@ -51,19 +53,106 @@ ipcMain.handle('window:maximize-toggle', () => {
   mainWindow.maximize();
   return true;
 });
-
-ipcMain.handle('window:close', () => {
-  mainWindow?.close();
-});
-
-ipcMain.handle('window:is-maximized', () => {
-  return mainWindow ? mainWindow.isMaximized() : false;
-});
-
+ipcMain.handle('window:close', () => mainWindow?.close());
+ipcMain.handle('window:is-maximized', () => (mainWindow ? mainWindow.isMaximized() : false));
 ipcMain.handle('app:version', () => app.getVersion());
 
-ipcMain.handle('freellmapi:setup', () => require('./freellmapi.cjs').setup((msg) => mainWindow?.webContents.send('freellmapi:status', msg)));
-ipcMain.handle('freellmapi:dashboard', () => shell.openExternal('http://127.0.0.1:3001'));
+// --- FreeLLMAPI ---
+ipcMain.handle('freellmapi:setup', () =>
+  freellmapi.setup((msg) => mainWindow?.webContents.send('freellmapi:status', msg))
+);
+ipcMain.handle('freellmapi:status', () => freellmapi.getStatus());
+ipcMain.handle('freellmapi:dashboard', async () => {
+  const st = await freellmapi.getStatus().catch(() => null);
+  const url = (st && st.dashboardUrl) || freellmapi.getDashboardUrl() || 'http://127.0.0.1:31415';
+  return shell.openExternal(url);
+});
+
+// --- Native Windows Computer Use & Agent Tools ---
+ipcMain.handle('tools:list', () => cuaTools.TOOL_DEFINITIONS);
+ipcMain.handle('tools:execute', (_event, { name, args, workDir }) =>
+  cuaTools.executeTool(name, args || {}, { workDir: workDir || os.homedir(), mainWindow })
+);
+ipcMain.handle('cua:doctor', (_event, workDir) => cuaTools.runDoctor(workDir || os.homedir()));
+ipcMain.handle('cua:capture', (_event, opts = {}) =>
+  cuaTools.captureScreen({ hideWindow: opts.hideApp !== false ? mainWindow : null })
+);
+ipcMain.handle('cua:windows', () => cuaTools.listWindows());
+
+// --- File / Folder Pickers & Shell ---
+ipcMain.handle('fs:default-workdir', () => os.homedir());
+ipcMain.handle('fs:pick-folder', async (_event, currentPath) => {
+  const res = await dialog.showOpenDialog(mainWindow, {
+    title: 'Select Working Directory',
+    defaultPath: currentPath && fs.existsSync(currentPath) ? currentPath : os.homedir(),
+    properties: ['openDirectory'],
+  });
+  if (res.canceled || !res.filePaths.length) return null;
+  return res.filePaths[0];
+});
+
+ipcMain.handle('fs:pick-images', async () => {
+  const res = await dialog.showOpenDialog(mainWindow, {
+    title: 'Attach Image(s)',
+    properties: ['openFile', 'multiSelections'],
+    filters: [{ name: 'Images', extensions: ['png', 'jpg', 'jpeg', 'webp', 'gif', 'bmp'] }],
+  });
+  if (res.canceled || !res.filePaths.length) return [];
+
+  const mimeMap = {
+    '.png': 'image/png',
+    '.jpg': 'image/jpeg',
+    '.jpeg': 'image/jpeg',
+    '.webp': 'image/webp',
+    '.gif': 'image/gif',
+    '.bmp': 'image/bmp',
+  };
+
+  const out = [];
+  for (const fp of res.filePaths.slice(0, 4)) {
+    try {
+      const buf = fs.readFileSync(fp);
+      const ext = path.extname(fp).toLowerCase();
+      const mime = mimeMap[ext] || 'image/png';
+      out.push({
+        name: path.basename(fp),
+        path: fp,
+        dataUrl: `data:${mime};base64,${buf.toString('base64')}`,
+      });
+    } catch {}
+  }
+  return out;
+});
+
+ipcMain.handle('fs:open-path', (_event, targetPath) => shell.openPath(String(targetPath || '')));
+ipcMain.handle('fs:open-external', (_event, url) => {
+  if (/^https?:\/\//i.test(String(url || ''))) return shell.openExternal(url);
+});
+
+// --- Persistent Session Storage (avoids 5MB localStorage limit with images) ---
+function sessionsFile() {
+  return path.join(app.getPath('userData'), 'sessions.json');
+}
+
+ipcMain.handle('store:load-sessions', () => {
+  try {
+    const f = sessionsFile();
+    if (!fs.existsSync(f)) return null;
+    const data = JSON.parse(fs.readFileSync(f, 'utf8'));
+    return Array.isArray(data) ? data : null;
+  } catch {
+    return null;
+  }
+});
+
+ipcMain.handle('store:save-sessions', (_event, sessions) => {
+  try {
+    fs.writeFileSync(sessionsFile(), JSON.stringify(sessions), 'utf8');
+    return true;
+  } catch {
+    return false;
+  }
+});
 
 app.whenReady().then(() => {
   createWindow();

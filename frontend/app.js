@@ -1,5 +1,5 @@
 /* ==========================================================================
-   HERMES SUNSET — WINDOWS EDITION v1.3.0 (renderer/app.js)
+   HERMES SUNSET — WINDOWS RUST EDITION v2.0.0 (frontend/app.js)
    Parallel multi-session streaming chat, Windows Computer Use & headless
    Chromium browser loop, live searchable model picker, reasoning/thinking
    drawer, SKILL.md installer, persistent memory, universal attachments,
@@ -173,6 +173,7 @@ function saveSessions() {
         durationMs: m.durationMs,
         tokens: m.tokens,
         failed: m.failed,
+        truncated: m.truncated,
         toolSteps: (m.toolSteps || []).map((t) => ({ ...t, imageDataUrl: undefined })),
       })),
     }));
@@ -481,7 +482,9 @@ async function fetchAvailableModels(showFeedback = false) {
 
   for (const url of urls) {
     try {
-      const res = await fetch(url, { headers, signal: AbortSignal.timeout(6000) });
+      const res = window.hermesNet?.fetch
+        ? await window.hermesNet.fetch(url, { headers, timeoutMs: 6000 })
+        : await fetch(url, { headers, signal: AbortSignal.timeout(6000) });
       if (!res.ok) continue;
       const json = await res.json();
       const rawList = Array.isArray(json.data) ? json.data : Array.isArray(json.models) ? json.models : [];
@@ -946,7 +949,7 @@ function bindBubbleInteractions(container) {
     });
   });
 
-  container.querySelectorAll('.retry-btn').forEach((btn) => {
+  container.querySelectorAll('.retry-btn:not(.continue-btn)').forEach((btn) => {
     if (btn.dataset.bound) return;
     btn.dataset.bound = '1';
     btn.addEventListener('click', () => {
@@ -961,16 +964,29 @@ function bindBubbleInteractions(container) {
       sendMessage(prevUser.content);
     });
   });
+
+  container.querySelectorAll('.continue-btn').forEach((btn) => {
+    if (btn.dataset.bound) return;
+    btn.dataset.bound = '1';
+    btn.addEventListener('click', () => {
+      const idx = Number(btn.dataset.continueIdx);
+      if (!Number.isNaN(idx)) continueAssistantMessage(idx);
+    });
+  });
 }
 
 function buildMessageFooterHTML(m, msgIdx) {
-  if (m.role !== 'assistant' || (!m.durationMs && !m.tokens && !m.failed)) return '';
+  if (m.role !== 'assistant' || (!m.durationMs && !m.tokens && !m.failed && !m.truncated)) return '';
   const metaParts = [];
   if (m.model) metaParts.push(m.model.split('/').pop());
   if (m.durationMs) metaParts.push(`${(m.durationMs / 1000).toFixed(1)}s`);
   if (m.tokens) metaParts.push(`${Number(m.tokens).toLocaleString()} tokens`);
-  const retryBtnHTML = m.failed ? `<button class="retry-btn" data-retry-idx="${msgIdx}">↻ Retry</button>` : '';
-  return `<div class="msg-footer"><span>${escapeHTML(metaParts.join(' · '))}</span>${retryBtnHTML}</div>`;
+  if (m.truncated) metaParts.push('cut off');
+  const actions = [];
+  if (m.truncated) actions.push(`<button class="retry-btn continue-btn" data-continue-idx="${msgIdx}">▶ Continue</button>`);
+  if (m.failed || m.truncated) actions.push(`<button class="retry-btn" data-retry-idx="${msgIdx}">↻ Retry</button>`);
+  const actionsHTML = actions.length ? `<span class="msg-footer-actions">${actions.join('')}</span>` : '';
+  return `<div class="msg-footer"><span>${escapeHTML(metaParts.join(' · '))}</span>${actionsHTML}</div>`;
 }
 
 let streamRafId = 0;
@@ -1211,7 +1227,7 @@ async function handleSlashCommand(text) {
 function buildEffectiveSystemPrompt() {
   const parts = [settings.systemPrompt || SKILLS[0].prompt];
 
-  const pinnedSkills = installedSkills.filter((s) => s.enabled && s.prompt);
+  const pinnedSkills = installedSkills.filter((s) => s.enabled && s.prompt && !/^\s*(<!doctype\s+html|<html[\s>])/i.test(s.prompt));
   if (pinnedSkills.length > 0) {
     parts.push('', '## Always-On Pinned Skills');
     for (const sk of pinnedSkills) {
@@ -1320,6 +1336,7 @@ async function sendMessage(rawText) {
     durationMs: 0,
     tokens: 0,
     failed: false,
+    truncated: false,
   };
   session.messages.push(assistantMsg);
   const assistantMsgIdx = session.messages.length - 1;
@@ -1370,6 +1387,9 @@ async function sendMessage(rawText) {
     assistantMsg.failed = true;
     if (err.name === 'AbortError') {
       assistantMsg.content += '\n\n*(Generation stopped)*';
+    } else if (assistantMsg.content) {
+      assistantMsg.truncated = true;
+      assistantMsg.content += `\n\n*(Stream interrupted: ${err.message})*`;
     } else {
       assistantMsg.content = `**Connection Error:** ${err.message}\n\nOpen **API** or **Setup** to check your FreeLLMAPI connection, Base URL, or API key.`;
     }
@@ -1385,6 +1405,65 @@ async function sendMessage(rawText) {
       updateContextPill();
     } else {
       showToast(`Finished: ${session.title}`);
+    }
+  }
+}
+
+async function continueAssistantMessage(msgIdx) {
+  const session = getActiveSession();
+  if (!session || runningSessions.has(session.id)) return;
+  const assistantMsg = session.messages[msgIdx];
+  if (!assistantMsg || assistantMsg.role !== 'assistant') return;
+  if (settings.provider === 'preview' || !settings.baseUrl) return;
+
+  const sessionId = session.id;
+  const turnModel = assistantMsg.model || session.model || settings.model || 'auto:smart';
+  assistantMsg.truncated = false;
+  assistantMsg.failed = false;
+
+  const ac = new AbortController();
+  const startedAt = Date.now();
+  const prevDuration = Number(assistantMsg.durationMs) || 0;
+  const runState = {
+    abortController: ac,
+    startedAt,
+    statusLabel: `Continuing ${turnModel}…`,
+    model: turnModel,
+  };
+  runningSessions.set(sessionId, runState);
+
+  if (activeSessionId === sessionId) {
+    renderMessages();
+    syncActiveSessionControls();
+  }
+
+  const maybeRenderActive = (updateDrawer = false) => {
+    scheduleStreamingUpdate(sessionId, msgIdx, assistantMsg, updateDrawer);
+  };
+
+  try {
+    await runAgentTurn(session, assistantMsg, runState, ac.signal, maybeRenderActive, {
+      uptoMsgIdx: msgIdx,
+      continueExisting: true,
+    });
+  } catch (err) {
+    assistantMsg.failed = true;
+    if (err.name === 'AbortError') {
+      assistantMsg.content += '\n\n*(Generation stopped)*';
+    } else {
+      assistantMsg.truncated = true;
+      assistantMsg.content += `\n\n*(Continuation failed: ${err.message})*`;
+    }
+    maybeRenderActive();
+  } finally {
+    assistantMsg.durationMs = prevDuration + (Date.now() - startedAt);
+    runningSessions.delete(sessionId);
+    saveSessions();
+    renderSessions(document.getElementById('session-search')?.value || '');
+    if (activeSessionId === sessionId) {
+      renderMessages();
+      syncActiveSessionControls();
+      updateContextPill();
     }
   }
 }
@@ -1422,6 +1501,17 @@ async function streamCompletionOnce(modelId, apiMessages, tools, { onText, onRea
     payload.tool_choice = 'auto';
   }
 
+  if (window.hermesNet?.streamChat) {
+    return window.hermesNet.streamChat({
+      url,
+      headers,
+      body: JSON.stringify(payload),
+      onText,
+      onReasoning,
+      signal,
+    });
+  }
+
   const res = await fetch(url, {
     method: 'POST',
     headers,
@@ -1441,6 +1531,7 @@ async function streamCompletionOnce(modelId, apiMessages, tools, { onText, onRea
   if (contentType.includes('application/json')) {
     const json = await res.json();
     const msg = json.choices?.[0]?.message || {};
+    const finishReason = json.choices?.[0]?.finish_reason || null;
     const reasoning = msg.reasoning_content || msg.reasoning || '';
     if (reasoning && onReasoning) onReasoning(reasoning);
     if (msg.content && onText) onText(msg.content);
@@ -1449,6 +1540,8 @@ async function streamCompletionOnce(modelId, apiMessages, tools, { onText, onRea
       reasoning,
       toolCalls: Array.isArray(msg.tool_calls) ? msg.tool_calls : [],
       tokens: json.usage?.total_tokens || 0,
+      finishReason,
+      truncated: finishReason === 'length',
     };
   }
 
@@ -1458,56 +1551,83 @@ async function streamCompletionOnce(modelId, apiMessages, tools, { onText, onRea
   let fullText = '';
   let fullReasoning = '';
   let totalTokens = 0;
+  let receivedDone = false;
+  let finishReason = null;
+  let streamDropped = false;
   const tcMap = new Map();
 
-  while (true) {
-    const { done, value } = await reader.read();
-    if (done) break;
-    buffer += decoder.decode(value, { stream: true });
-    const lines = buffer.split('\n');
-    buffer = lines.pop() || '';
-
-    for (const line of lines) {
-      const trimmed = line.trim();
-      if (!trimmed.startsWith('data:')) continue;
-      const data = trimmed.slice(5).trim();
-      if (data === '[DONE]') continue;
-      try {
-        const json = JSON.parse(data);
-        if (json.usage?.total_tokens) totalTokens = json.usage.total_tokens;
-        const delta = json.choices?.[0]?.delta;
-        if (!delta) continue;
-
-        const rDelta = delta.reasoning_content || delta.reasoning;
-        if (rDelta) {
-          fullReasoning += rDelta;
-          if (onReasoning) onReasoning(rDelta);
-        }
-
-        if (delta.content) {
-          fullText += delta.content;
-          if (onText) onText(delta.content);
-        }
-
-        if (Array.isArray(delta.tool_calls)) {
-          for (const tc of delta.tool_calls) {
-            const idx = tc.index ?? 0;
-            if (!tcMap.has(idx)) {
-              tcMap.set(idx, {
-                id: tc.id || `call_${Date.now()}_${idx}`,
-                type: 'function',
-                function: { name: '', arguments: '' },
-              });
-            }
-            const cur = tcMap.get(idx);
-            if (tc.id) cur.id = tc.id;
-            if (tc.function?.name) cur.function.name += tc.function.name;
-            if (tc.function?.arguments) cur.function.arguments += tc.function.arguments;
-          }
-        }
-      } catch {
-        // Ignore SSE keepalive chunks
+  const processLine = (line) => {
+    const trimmed = line.trim();
+    if (!trimmed.startsWith('data:')) return;
+    const data = trimmed.slice(5).trim();
+    if (data === '[DONE]') {
+      receivedDone = true;
+      return;
+    }
+    try {
+      const json = JSON.parse(data);
+      if (json.error?.message) {
+        throw new Error(json.error.message);
       }
+      if (json.usage?.total_tokens) totalTokens = json.usage.total_tokens;
+      const choice = json.choices?.[0];
+      if (choice?.finish_reason) finishReason = choice.finish_reason;
+      const delta = choice?.delta;
+      if (!delta) return;
+
+      const rDelta = delta.reasoning_content || delta.reasoning;
+      if (rDelta) {
+        fullReasoning += rDelta;
+        if (onReasoning) onReasoning(rDelta);
+      }
+
+      if (delta.content) {
+        fullText += delta.content;
+        if (onText) onText(delta.content);
+      }
+
+      if (Array.isArray(delta.tool_calls)) {
+        for (const tc of delta.tool_calls) {
+          const idx = tc.index ?? 0;
+          if (!tcMap.has(idx)) {
+            tcMap.set(idx, {
+              id: tc.id || `call_${Date.now()}_${idx}`,
+              type: 'function',
+              function: { name: '', arguments: '' },
+            });
+          }
+          const cur = tcMap.get(idx);
+          if (tc.id) cur.id = tc.id;
+          if (tc.function?.name) cur.function.name += tc.function.name;
+          if (tc.function?.arguments) cur.function.arguments += tc.function.arguments;
+        }
+      }
+    } catch (parseErr) {
+      if (parseErr instanceof SyntaxError) {
+        // Ignore partial SSE keepalive chunks
+      } else {
+        throw parseErr;
+      }
+    }
+  };
+
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      buffer += decoder.decode(value, { stream: true });
+      const lines = buffer.split('\n');
+      buffer = lines.pop() || '';
+      for (const line of lines) processLine(line);
+    }
+    buffer += decoder.decode();
+    if (buffer.trim()) processLine(buffer);
+  } catch (readErr) {
+    if (signal?.aborted || readErr?.name === 'AbortError') throw readErr;
+    if (fullText.length > 0 || fullReasoning.length > 0) {
+      streamDropped = true;
+    } else {
+      throw readErr;
     }
   }
 
@@ -1516,7 +1636,9 @@ async function streamCompletionOnce(modelId, apiMessages, tools, { onText, onRea
     .map(([, v]) => v)
     .filter((tc) => tc.function.name);
 
-  return { text: fullText, reasoning: fullReasoning, toolCalls, tokens: totalTokens };
+  const truncated = streamDropped || finishReason === 'length' || (!receivedDone && !finishReason);
+
+  return { text: fullText, reasoning: fullReasoning, toolCalls, tokens: totalTokens, finishReason, truncated };
 }
 
 // Fallback parser for open-weights models (Llama/Qwen/Mistral via FreeLLMAPI) that emit
@@ -1573,19 +1695,45 @@ function extractTextToolCalls(text, validNames) {
   return found;
 }
 
-async function runAgentTurn(session, targetMsg, runState, signal, onUpdate) {
+async function runAgentTurn(session, targetMsg, runState, signal, onUpdate, opts = {}) {
+  const historySlice = typeof opts.uptoMsgIdx === 'number'
+    ? session.messages.slice(0, opts.uptoMsgIdx)
+    : session.messages.slice(0, -1);
+
   const apiMessages = [
     { role: 'system', content: buildEffectiveSystemPrompt() },
-    ...session.messages.slice(0, -1).map(sessionMessageToAPI),
+    ...historySlice.map(sessionMessageToAPI),
   ];
+
+  if (opts.continueExisting) {
+    if (targetMsg.content) {
+      apiMessages.push({ role: 'assistant', content: targetMsg.content });
+      apiMessages.push({
+        role: 'user',
+        content: 'Continue seamlessly from the exact point where your previous response stopped. Do not repeat anything you already wrote.',
+      });
+    } else {
+      apiMessages.push({
+        role: 'user',
+        content: 'Your previous attempt timed out before producing an answer. Please keep reasoning brief and give the full answer directly.',
+      });
+    }
+  }
 
   let useTools = Boolean(settings.cuaEnabled && window.hermesTools && cachedToolDefs.length > 0);
   const validToolNames = new Set(cachedToolDefs.map((t) => t.function?.name).filter(Boolean));
-  const MAX_STEPS = 14;
+  const MAX_STEPS = 30;
+  const MAX_AUTO_CONTINUATIONS = 3;
+  let autoContinuations = 0;
+  let emptyTimeouts = 0;
 
   for (let step = 0; step < MAX_STEPS; step++) {
     if (signal.aborted) throw new DOMException('Aborted', 'AbortError');
-    runState.statusLabel = step === 0 ? `Streaming from ${runState.model}…` : `Reasoning after tool step ${step}…`;
+    if (autoContinuations === 0 && emptyTimeouts === 0) {
+      runState.statusLabel = step === 0
+        ? (opts.continueExisting ? `Continuing from ${runState.model}…` : `Streaming from ${runState.model}…`)
+        : `Reasoning after tool step ${step}…`;
+    }
     if (activeSessionId === session.id) syncActiveSessionControls();
 
     const contentBeforeStep = targetMsg.content;
@@ -1623,6 +1771,35 @@ async function runAgentTurn(session, targetMsg, runState, signal, onUpdate) {
     }
 
     if (!turnResult.toolCalls || turnResult.toolCalls.length === 0) {
+      if (turnResult.truncated) {
+        if (turnResult.text && autoContinuations < MAX_AUTO_CONTINUATIONS) {
+          autoContinuations++;
+          apiMessages.push({ role: 'assistant', content: turnResult.text });
+          apiMessages.push({
+            role: 'user',
+            content: 'Your previous response was cut off mid-stream. Continue seamlessly from the exact point where you stopped without repeating anything you already wrote.',
+          });
+          runState.statusLabel = `Stream cut off — auto-continuing (${autoContinuations}/${MAX_AUTO_CONTINUATIONS})…`;
+          if (activeSessionId === session.id) syncActiveSessionControls();
+          step--;
+          continue;
+        }
+        if (!turnResult.text && emptyTimeouts < 1) {
+          emptyTimeouts++;
+          apiMessages.push({
+            role: 'user',
+            content: 'Your previous attempt timed out before producing an answer. Please keep reasoning brief and give the answer directly now.',
+          });
+          runState.statusLabel = 'Timed out while thinking — retrying concisely…';
+          if (activeSessionId === session.id) syncActiveSessionControls();
+          step--;
+          continue;
+        }
+        targetMsg.truncated = true;
+      } else {
+        targetMsg.truncated = false;
+      }
+
       if (!targetMsg.tokens) {
         targetMsg.tokens = Math.max(1, Math.round((targetMsg.content.length + targetMsg.reasoning.length) / 3.8));
       }
@@ -1709,6 +1886,11 @@ async function runAgentTurn(session, targetMsg, runState, signal, onUpdate) {
     if (targetMsg.content && !targetMsg.content.endsWith('\n')) {
       targetMsg.content += '\n\n';
     }
+  }
+
+  targetMsg.truncated = true;
+  if (!targetMsg.tokens) {
+    targetMsg.tokens = Math.max(1, Math.round((targetMsg.content.length + targetMsg.reasoning.length) / 3.8));
   }
 }
 
@@ -2248,7 +2430,9 @@ function initSettingsEvents() {
       const headers = {};
       const key = document.getElementById('set-apikey').value.trim();
       if (key) headers.Authorization = `Bearer ${key}`;
-      const res = await fetch(`${base.replace(/\/$/, '')}/models`, { headers, signal: AbortSignal.timeout(5000) });
+      const res = window.hermesNet?.fetch
+        ? await window.hermesNet.fetch(`${base.replace(/\/$/, '')}/models`, { headers, timeoutMs: 5000 })
+        : await fetch(`${base.replace(/\/$/, '')}/models`, { headers, signal: AbortSignal.timeout(5000) });
       if (res.ok) {
         showToast('Connection successful! Loading models…');
         settings.baseUrl = base;
@@ -2277,6 +2461,13 @@ async function refreshAllStatus(notify = false) {
    BOOT
    ========================================================================== */
 async function boot() {
+  if (!localStorage.getItem(STORAGE_SETTINGS) && window.hermesStore?.importLegacySettings) {
+    const legacy = await window.hermesStore.importLegacySettings().catch(() => null);
+    if (legacy && typeof legacy === 'object') {
+      settings = { ...DEFAULT_SETTINGS, ...legacy };
+      saveSettings();
+    }
+  }
   await initSessionsStorage();
 
   if (!settings.workDir && window.hermesTools?.defaultWorkDir) {

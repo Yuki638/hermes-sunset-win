@@ -18,7 +18,7 @@
   <!-- App Shell -->
   <div class="app-shell">
     <!-- Custom Windows Titlebar -->
-    <header class="titlebar">
+    <header class="titlebar" data-tauri-drag-region>
       <div class="titlebar-left">
         <div class="brand-emblem" aria-hidden="true">✦</div>
         <span class="brand-name">HERMES</span>
@@ -33,7 +33,7 @@
         </span>
       </div>
 
-      <div class="titlebar-center" id="titlebar-model">hermes · twilight-v1</div>
+      <div class="titlebar-center" id="titlebar-model" data-tauri-drag-region>hermes · twilight-v1</div>
 
       <div class="titlebar-right">
         <div class="titlebar-actions">
@@ -113,8 +113,8 @@
 
         <div class="sidebar-footer">
           <div class="footer-meta">
-            <span class="pixel-badge">WIN x64</span>
-            <span id="app-version">v1.2.0</span>
+            <span class="pixel-badge">RUST x64</span>
+            <span id="app-version">v2.0.0</span>
           </div>
           <button class="icon-pill" id="btn-export" title="Export current chat to Markdown">Export .md</button>
         </div>
@@ -503,6 +503,7 @@
 
   <div class="toast" id="toast" role="status" aria-live="polite"></div>
 
+  <script src="./tauri-bridge.js"></script>
   <script src="./app.js"></script>
 </body>
 </html>

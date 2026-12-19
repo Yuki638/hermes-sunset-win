@@ -1857,6 +1857,12 @@ html, body {
   border-color: var(--gold);
 }
 
+.msg-footer-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
 .skill-install-row {
   display: flex;
   gap: 8px;

@@ -1,6 +1,8 @@
-node_modules/
+src-tauri/target/
+src-tauri/gen/
 dist/
 .tools/
+node_modules/
 *.log
 .DS_Store
 Thumbs.db
